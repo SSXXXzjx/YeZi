@@ -185,7 +185,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(seen, [(model, self.source, "describe the image")] * 3)
         self.assertEqual(json.loads((output / "b.json").read_text()), {"tags": ["red", "bright"]})
         self.assertFalse((output / "dataset.zip").exists())
-        for text in ("栗子", "/model", "/tools", "/zip", "/help"):
+        for text in ("叶子", "标签格式 · JSON", "打包数据集 · 关闭", "/help"):
             self.assertIn(text, self.output.getvalue())
 
     def test_slash_and_backslash_complete_commands_and_tool_operations(self):
@@ -228,6 +228,136 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.size, (30, 20))
         self.assertIn("/tools rename", self.output.getvalue())
         self.assertIn("/tools resize", self.output.getvalue())
+
+
+    def test_home_is_text_only_and_run_asks_for_an_image_directory(self):
+        from lizi.cli import main
+        from lizi.model import LocalTagger
+
+        inputs = iter(["/preview off", "run", str(self.source), "/help", "/exit"])
+        banner = []
+
+        def enter(*args, **kwargs):
+            if not banner:
+                banner.append(self.output.getvalue())
+            return next(inputs)
+
+        console = Console(file=self.output, color_system=None, width=100)
+        with patch("lizi.shell.prompt", side_effect=enter), patch("lizi.cli.interactive", return_value=True), patch.object(
+            LocalTagger, "generate", return_value="red",
+        ):
+            self.assertEqual(main([], console=console), 0)
+        self.assertIn("叶子", banner[0])
+        self.assertNotIn("╱", banner[0])
+        self.assertNotIn("/model", banner[0])
+        self.assertNotIn("/tools", banner[0])
+        self.assertTrue((self.source / "tags" / "a.txt").is_file())
+        self.assertIn("/model", self.output.getvalue())
+
+    def test_slash_run_accepts_a_path(self):
+        from lizi.cli import main
+        from lizi.model import LocalTagger
+
+        console = Console(file=self.output, color_system=None, width=100)
+        inputs = ["/preview off", f"/run {self.source}", "/exit"]
+        with patch("lizi.shell.prompt", side_effect=inputs), patch("lizi.cli.interactive", return_value=True), patch.object(
+            LocalTagger, "generate", return_value="red",
+        ):
+            self.assertEqual(main([], console=console), 0)
+        self.assertTrue((self.source / "tags" / "a.txt").is_file())
+
+    def use_model_files(self, folder, answer, *, explicit=False, tty=True):
+        from lizi.cli import main
+        from lizi.model import LocalTagger
+
+        def generate(tagger, path, instruction):
+            tagger.ensure_model()
+            return "red"
+
+        def install(path):
+            path.mkdir(parents=True, exist_ok=True)
+            (path / "config.json").write_text('{"model_type":"qwen3_vl"}', encoding="utf-8")
+            for name in ("model.safetensors", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja"):
+                (path / name).write_bytes(b"test fixture")
+
+        args = ["tag", str(self.source), "--no-preview", "--no-zip"]
+        if explicit:
+            args += ["--model-path", str(folder)]
+        with patch.dict("os.environ", {"LIZI_MODEL_PATH": ""}), patch("lizi.cli.DEFAULT_MODEL_PATH", folder), patch(
+            "lizi.cli.interactive", return_value=tty,
+        ), patch("lizi.cli.prompt", return_value=answer) as question, patch(
+            "lizi.cli.download_model", side_effect=install,
+        ) as download, patch.object(LocalTagger, "generate", autospec=True, side_effect=generate):
+            status = main(args, console=Console(file=self.output, color_system=None))
+        return status, question, download
+
+    def test_missing_default_model_requires_consent_and_then_is_reused(self):
+        folder = self.source.parent / "model"
+        status, question, download = self.use_model_files(folder, "")
+        self.assertEqual(status, 0)
+        self.assertIn("自动下载", question.call_args.args[0])
+        download.assert_not_called()
+        self.assertFalse((self.source / "tags" / "a.txt").exists())
+        status, question, download = self.use_model_files(folder, "y")
+        self.assertEqual(status, 0)
+        question.assert_called_once()
+        download.assert_called_once_with(folder)
+        self.assertTrue((self.source / "tags" / "a.txt").is_file())
+        (self.source / "tags" / "a.txt").unlink()
+        status, question, download = self.use_model_files(folder, "n")
+        self.assertEqual(status, 0)
+        self.assertTrue((self.source / "tags" / "a.txt").is_file())
+        question.assert_not_called()
+        download.assert_not_called()
+
+    def test_missing_explicit_model_does_not_prompt_or_download(self):
+        status, question, download = self.use_model_files(self.source.parent / "model", "y", explicit=True)
+        self.assertEqual(status, 1)
+        question.assert_not_called()
+        download.assert_not_called()
+
+    def test_missing_default_model_in_a_script_reports_local_model_requirement(self):
+        status, question, download = self.use_model_files(self.source.parent / "model", "y", tty=False)
+        self.assertEqual(status, 1)
+        question.assert_not_called()
+        download.assert_not_called()
+        self.assertIn("--model-path", self.output.getvalue())
+
+
+    def test_zip_settings_menu_changes_value_and_return_keeps_it(self):
+        from lizi.cli import main
+        from lizi.model import LocalTagger
+
+        inputs = ["/zip", "2", "/zip", "3", "/preview", "2", f"/run {self.source}", "/exit"]
+        console = Console(file=self.output, color_system=None, width=100)
+        with patch("lizi.shell.prompt", side_effect=inputs), patch("lizi.cli.interactive", return_value=True), patch.object(
+            LocalTagger, "generate", return_value="red",
+        ):
+            self.assertEqual(main([], console=console), 0)
+        self.assertTrue((self.source / "tags" / "a.txt").is_file())
+        self.assertFalse((self.source / "tags" / "dataset.zip").exists())
+        for line in ("1  开启", "2  关闭", "3  返回"):
+            self.assertIn(line, self.output.getvalue())
+
+    def test_model_menu_return_keeps_the_configured_path(self):
+        from lizi.cli import main
+        from lizi.model import LocalTagger
+
+        first_model = self.source.parent / "my model"
+        inputs = [f"/model {first_model}", "/model", "3", "/preview off", f"/run {self.source}", "/exit"]
+        seen = []
+
+        def generate(tagger, path, instruction):
+            seen.append(tagger.folder)
+            return "red"
+
+        console = Console(file=self.output, color_system=None, width=100)
+        with patch("lizi.shell.prompt", side_effect=inputs), patch("lizi.cli.interactive", return_value=True), patch.object(
+            LocalTagger, "generate", autospec=True, side_effect=generate,
+        ):
+            self.assertEqual(main([], console=console), 0)
+        self.assertEqual(seen, [first_model] * 3)
+        self.assertIn("3  返回", self.output.getvalue())
 
 
     def test_existing_output_is_not_overwritten(self):

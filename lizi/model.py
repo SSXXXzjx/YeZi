@@ -14,14 +14,36 @@ DEFAULT_PROMPT = (
 )
 
 
+class IncompleteModel(RuntimeError):
+    pass
+
+
+def download_model(folder):
+    from huggingface_hub import snapshot_download
+
+    try:
+        snapshot_download(
+            repo_id=MODEL_ID, local_dir=folder,
+            allow_patterns=[
+                "config.json", "generation_config.json", "tokenizer.json",
+                "tokenizer_config.json", "chat_template.jinja",
+                "model.safetensors.index.json", "model-*.safetensors",
+            ],
+        )
+    except Exception as error:
+        raise RuntimeError(f"模型下载失败。可重试下载或用 /model 指定本地模型目录。{error}") from error
+
+
 def check_model(folder):
     try:
         config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise ValueError(
-            f"目录缺少可读的 config.json：{folder}。请用 --model-path 指定本地模型目录，"
+    except FileNotFoundError as error:
+        raise IncompleteModel(
+            f"目录缺少 config.json：{folder}。请用 --model-path 指定本地模型目录，"
             f"或按 README 下载 {MODEL_ID}。"
         ) from error
+    except (OSError, ValueError) as error:
+        raise ValueError(f"模型目录的 config.json 无法读取：{folder}") from error
     if not isinstance(config, dict) or config.get("model_type") != "qwen3_vl":
         raise ValueError("模型目录必须包含 Qwen3-VL 的 Transformers 格式权重")
     names = {"tokenizer.json", "tokenizer_config.json"}
@@ -38,7 +60,7 @@ def check_model(folder):
         names.add("model.safetensors")
     missing = sorted(name for name in names if not (folder / name).is_file() or not (folder / name).stat().st_size)
     if missing:
-        raise ValueError(f"模型文件缺失或为空：{', '.join(missing)}")
+        raise IncompleteModel(f"模型文件缺失或为空：{', '.join(missing)}")
 
 
 def load_processor(folder):
@@ -75,13 +97,23 @@ def load_processor(folder):
 
 
 class LocalTagger:
-    def __init__(self, folder):
+    def __init__(self, folder, download_missing=None):
         self.folder = Path(folder)
         self.model = None
+        self.download_missing = download_missing
+
+    def ensure_model(self):
+        try:
+            check_model(self.folder)
+        except IncompleteModel:
+            if self.download_missing is None:
+                raise
+            self.download_missing(self.folder)
+            check_model(self.folder)
 
     def load(self):
         try:
-            check_model(self.folder)
+            self.ensure_model()
             import torch
             from transformers import Qwen3VLForConditionalGeneration
             from transformers.utils import is_accelerate_available
@@ -101,7 +133,7 @@ class LocalTagger:
             self.model = model.eval()
         except ImportError as error:
             raise RuntimeError(
-                "模型依赖加载失败。请在已有 PyTorch 和匹配 torchvision 的 Python 环境中启动栗子。"
+                "模型依赖加载失败。请在已有 PyTorch 和匹配 torchvision 的 Python 环境中启动叶子。"
                 f"{error}"
             ) from error
         except (OSError, ValueError, RuntimeError) as error:

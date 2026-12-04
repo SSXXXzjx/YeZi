@@ -23,21 +23,24 @@ COMMANDS = {
     "tools": "批量重命名和缩放",
     "resume": "继续已有任务",
     "help": "全部命令",
+    "run": "开始打标签",
     "tag": "指定图片目录并打标签",
     "prompt-file": "从文件读取提示词",
     "format": "标签格式",
     "settings": "查看当前设置",
-    "exit": "退出栗子",
+    "exit": "退出叶子",
 }
-COMMON = ("model", "prompt", "output", "format", "preview", "zip", "tools", "resume", "help")
 TOOLS = {"rename": "批量重命名", "resize": "等比例缩放"}
 SWITCHES = {"on": True, "off": False}
+SWITCH_OPTIONS = [("on", "开启"), ("off", "关闭")]
 VALUES = {"format": FORMATS, "preview": SWITCHES, "zip": SWITCHES}
-PATH_ARGUMENTS = {"tag", "model", "output", "resume", "prompt-file"}
+PATH_ARGUMENTS = {"run", "tag", "model", "output", "resume", "prompt-file"}
 HAS_ARGUMENTS = PATH_ARGUMENTS | VALUES.keys() | {"tools", "prompt"}
 PROMPT_STYLE = Style.from_dict({
-    "brand": "fg:#eab476 bold",
-    "arrow": "fg:#8eb99a bold",
+    "brand": "fg:#94d88b bold",
+    "arrow": "fg:#7bc9a0 bold",
+    "completion-menu.completion": "bg:#182e22 fg:#cce3ce",
+    "completion-menu.completion.current": "bg:#a8e6a2 fg:#173322 bold",
 })
 
 
@@ -82,29 +85,19 @@ class ShellCompleter(Completer):
 
 def show_commands(console, names):
     table = Table.grid(padding=(0, 2))
-    table.add_column(style="#eab476", no_wrap=True)
-    table.add_column(style="#c6d2c6")
+    table.add_column(style="#94d88b", no_wrap=True)
+    table.add_column(style="#cce3ce")
     for name in names:
         table.add_row("/" + name, COMMANDS[name])
     console.print(table)
 
 
 def show_banner(console):
-    art = Text()
-    art.append("    ╱╲\n", style="#8eb99a")
-    art.append("  ╱    ╲\n ╱      ╲\n", style="#bd7852")
-    art.append(" ╲      ╱\n  ╰────╯", style="#eab476")
-    caption = Text()
-    caption.append("栗子", style="bold #ffd49c")
-    caption.append("\n本地图片标注", style="#b5c7b5")
-    caption.append("\n\n输入图片目录开始打标签", style="#eff1e9")
-    layout = Table.grid(padding=(0, 2))
-    layout.add_column(no_wrap=True)
-    layout.add_column()
-    layout.add_row(art, caption)
-    console.print(Panel(layout, border_style="#9e6c50", expand=False, padding=(1, 1)))
-    show_commands(console, COMMON)
-    console.print(Text("输入 / 或 \\ 查找命令，按 Tab 补全。", style="dim"))
+    console.print(Text.assemble(
+        ("叶子", "bold #a8e6a2"),
+        ("  本地图片标注", "dim"),
+    ))
+    console.print(Text("输入图片目录或 /run 开始打标签，输入 /help 查看命令。", style="dim"))
 
 
 def path_value(value):
@@ -122,7 +115,7 @@ class Shell:
         self.default_model = model_path
         self.run_job = run_job
         self.options = {
-            "model_path": model_path, "output": None, "prompt": None, "prompt_file": None,
+            "model_path": None, "output": None, "prompt": None, "prompt_file": None,
             "format": "txt", "preview": True, "zip": True,
         }
         self.completer = ShellCompleter()
@@ -139,7 +132,7 @@ class Shell:
         while True:
             try:
                 text = prompt(
-                    FormattedText([("class:brand", "栗子"), ("class:arrow", " ❯ ")]),
+                    FormattedText([("class:brand", "叶子"), ("class:arrow", " ❯ ")]),
                     completer=self.completer, complete_while_typing=True, style=PROMPT_STYLE,
                 ).strip()
                 if text and self.dispatch(text):
@@ -152,6 +145,8 @@ class Shell:
                 self.console.print(Text(str(error), style="red"))
 
     def dispatch(self, text):
+        if text == "run" or text.startswith("run "):
+            text = "/" + text
         name, _, argument = text[1:].partition(" ") if text[0] in "/\\" else ("", "", "")
         argument = argument.lstrip()
         if name == "exit":
@@ -171,79 +166,125 @@ class Shell:
         elif name in {"model", "output", "prompt", "prompt-file"}:
             self.set_input(name, argument)
         else:
-            folder = argument if name == "tag" else text
+            folder = argument if name in {"run", "tag"} else text
             folder = folder or self.choose_path("图片目录")
             if folder:
                 self.run_job(Namespace(action="tag", source=path_value(folder), **self.options))
         return False
 
+    def select_setting(self, title, options, *, current=None):
+        choices = [*options, (None, "返回")]
+        self.console.print(Text(title, style="bold #a8e6a2"))
+        if current is not None:
+            self.console.print(Text(f"当前 · {current}", style="dim"))
+        for number, (_, label) in enumerate(choices, 1):
+            self.console.print(Text(f"{number}  {label}"))
+        by_number = {str(number): value for number, (value, _) in enumerate(choices, 1)}
+        while True:
+            answer = self.ask("选择（回车返回）")
+            if not answer:
+                return None
+            if answer in by_number:
+                return by_number[answer]
+            self.console.print(Text(f"请输入 1 到 {len(choices)}。", style="red"))
+
     def set_value(self, name, argument):
+        current = self.options[name]
         if name == "format":
             if not argument:
-                self.console.print(f"标签格式 · {self.options[name]}    /format txt|json|csv")
-            elif argument.lower() in FORMATS:
-                self.options[name] = argument.lower()
-                self.console.print(f"标签格式 · {self.options[name]}")
-            else:
+                argument = self.select_setting(
+                    COMMANDS[name], [(value, value.upper()) for value in FORMATS], current=current.upper(),
+                )
+            if argument is None:
+                return
+            if argument.lower() not in FORMATS:
                 raise ValueError("请输入 /format txt、/format json 或 /format csv")
+            self.options[name] = argument.lower()
+            self.console.print(f"标签格式 · {self.options[name].upper()}")
             return
-        if argument:
-            value = argument.lower()
-            if value not in SWITCHES:
-                raise ValueError(f"请输入 /{name} on 或 /{name} off")
-            self.options[name] = SWITCHES[value]
-        self.console.print(f"{COMMANDS[name]} · {'开启' if self.options[name] else '关闭'}"
-                           f"    /{name} on|off")
+        if not argument:
+            argument = self.select_setting(
+                COMMANDS[name], SWITCH_OPTIONS, current="开启" if current else "关闭",
+            )
+        if argument is None:
+            return
+        value = argument.lower()
+        if value not in SWITCHES:
+            raise ValueError(f"请输入 /{name} on 或 /{name} off")
+        self.options[name] = SWITCHES[value]
+        self.console.print(f"{COMMANDS[name]} · {'开启' if self.options[name] else '关闭'}")
 
     def set_input(self, name, argument):
         if name in {"model", "output"}:
             key = "model_path" if name == "model" else name
-            previous = self.options[key]
+            fallback = self.default_model if name == "model" else "图片目录下的 tags/"
             if not argument:
-                argument = self.choose_path(
-                    f"{COMMANDS[name]}（default 恢复默认）", default=str(previous or ""),
+                selected = self.select_setting(
+                    COMMANDS[name], [("edit", "输入目录"), ("default", "恢复默认")],
+                    current=self.options[key] or fallback,
                 )
-            if argument == "default":
-                self.options[key] = self.default_model if name == "model" else None
-            elif argument:
-                self.options[key] = path_value(argument)
-            self.console.print(Text(f"{COMMANDS[name]} · {self.options[key] or '图片目录下的 tags/'}"))
+                if selected is None:
+                    return
+                if selected == "edit":
+                    suggested = self.options[key] or (self.default_model if name == "model" else "")
+                    argument = self.choose_path(COMMANDS[name], default=str(suggested))
+                    if not argument:
+                        return
+                else:
+                    argument = selected
+            self.options[key] = None if argument == "default" else path_value(argument)
+            self.console.print(Text(f"{COMMANDS[name]} · {self.options[key] or fallback}"))
+            return
+        if not argument:
+            options = [("file", "选择提示词文件")]
+            if name == "prompt":
+                options = [("edit", "输入提示词"), *options, ("default", "恢复默认")]
+            selected = self.select_setting(COMMANDS[name], options, current=self.prompt_summary())
+            if selected is None:
+                return
+            if selected == "file":
+                name = "prompt-file"
+                argument = self.choose_path("提示词文件", files=True)
+            elif selected == "edit":
+                argument = self.ask("自定义提示词", default=self.options["prompt"] or "")
+            else:
+                argument = selected
+        if not argument:
             return
         if name == "prompt-file":
-            argument = argument or self.choose_path("提示词文件", files=True)
-            if not argument:
-                return
             path = path_value(argument)
             if not path.is_file():
                 raise ValueError(f"找不到提示词文件：{path}")
             self.options.update(prompt=None, prompt_file=path)
             self.console.print(Text(f"提示词文件 · {path}"))
         else:
-            argument = argument or self.ask("自定义提示词（default 恢复默认）", default=self.options["prompt"] or "")
-            if argument:
-                self.options.update(prompt=None if argument == "default" else argument, prompt_file=None)
-                self.console.print("已恢复默认提示词" if argument == "default" else "已设置自定义提示词")
+            self.options.update(prompt=None if argument == "default" else argument, prompt_file=None)
+            self.console.print("已恢复默认提示词" if argument == "default" else "已设置自定义提示词")
+
+    def prompt_summary(self):
+        return self.options["prompt_file"] or ("自定义" if self.options["prompt"] else "默认")
+
 
     def show_settings(self):
         options = self.options
-        prompt_mode = options["prompt_file"] or ("自定义" if options["prompt"] else "默认")
+        prompt_mode = self.prompt_summary()
         table = Table.grid(padding=(0, 2))
-        table.add_column(style="#eab476")
+        table.add_column(style="#94d88b")
         table.add_column()
-        table.add_row("模型目录", Text(str(options["model_path"])))
+        table.add_row("模型目录", Text(str(options["model_path"] or self.default_model)))
         table.add_row("默认模型", Text(MODEL_ID))
         table.add_row("提示词", Text(str(prompt_mode)))
         table.add_row("输出目录", Text(str(options["output"] or "图片目录下的 tags/")))
         table.add_row("标签格式", options["format"].upper())
         table.add_row("两张图试跑", "开启" if options["preview"] else "关闭")
         table.add_row("ZIP 数据集", "开启" if options["zip"] else "关闭")
-        self.console.print(Panel(table, title="当前设置", border_style="#9e6c50", expand=False))
+        self.console.print(Panel(table, title="当前设置", border_style="#51906b", expand=False))
 
     def tools(self, argument):
         action, _, folder = argument.partition(" ")
         if not action:
             for tool, label in TOOLS.items():
-                self.console.print(Text(f"/tools {tool} [图片目录]  ·  {label}", style="#eab476"))
+                self.console.print(Text(f"/tools {tool} [图片目录]  ·  {label}", style="#94d88b"))
             return
         if action not in TOOLS:
             raise ValueError("可用工具为 /tools rename 和 /tools resize")

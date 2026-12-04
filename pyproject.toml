@@ -5,12 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lizi"
 version = "0.1.0"
-description = "栗子 · Local image tagging and batch processing for Linux"
+description = "叶子 · Local image tagging and batch processing for Linux"
 readme = "README.md"
 requires-python = ">=3.11"
 dynamic = ["dependencies"]
 
 [project.scripts]
+yezi = "lizi.cli:main"
 lizi = "lizi.cli:main"
 
 [tool.setuptools.dynamic]

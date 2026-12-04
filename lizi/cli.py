@@ -17,14 +17,14 @@ from tqdm import tqdm
 from .archive import package_dataset
 from .images import FORMATS, label_bytes, write_image
 from .job import open_job
-from .model import DEFAULT_MODEL_PATH, DEFAULT_PROMPT, LocalTagger
+from .model import DEFAULT_MODEL_PATH, DEFAULT_PROMPT, MODEL_ID, LocalTagger, download_model
 
 
 ACTIONS = {"tag": ("打标签", "tags"), "rename": ("重命名", "renamed"), "resize": ("缩放", "resized")}
 
 
 def parser():
-    root = argparse.ArgumentParser(prog="lizi", description="栗子 · 本地图片打标签与批处理")
+    root = argparse.ArgumentParser(prog="yezi", description="叶子 · 本地图片打标签与批处理")
     commands = root.add_subparsers(dest="action")
     for name, (label, _) in ACTIONS.items():
         command = commands.add_parser(name, help=label)
@@ -97,6 +97,7 @@ def resolve_job(args):
         settings.update(
             format=args.format, preview=args.preview, zip=args.zip, prompt=instruction if instruction is not None else DEFAULT_PROMPT,
             model_path=str((args.model_path or model_default()).expanduser().resolve()),
+            offer_model_download=args.model_path is None and not os.environ.get("LIZI_MODEL_PATH"),
         )
     elif args.action == "rename":
         if not re.fullmatch(r"[^\\/:*?\"<>|\x00-\x1f]{1,60}", args.prefix) or not args.prefix.strip():
@@ -124,7 +125,7 @@ def preview(job, items, tagger, console):
             samples.append((raw, item["id"]))
             bar.update()
     for (raw, _), item in zip(samples, items):
-        console.print(Panel(Text(raw), title=Text(item["source"]), border_style="yellow"))
+        console.print(Panel(Text(raw), title=Text(item["source"]), border_style="green"))
     if not confirm("使用这些设置继续整个任务？[y/N]"):
         console.print("试跑已结束。可修改设置重试，或用 resume 继续。")
         return False
@@ -132,12 +133,31 @@ def preview(job, items, tagger, console):
     return True
 
 
+class ModelDownloadDeclined(Exception):
+    pass
+
+
+def offer_model_download(folder, console):
+    if not interactive():
+        raise RuntimeError(f"默认模型缺失或不完整：{folder}。请在交互终端确认下载，或用 --model-path 指定本地模型。")
+    with tqdm.external_write_mode(file=console.file):
+        console.print(Text(f"默认模型缺失或不完整。将下载 {MODEL_ID}（约 17.5 GB）到 {folder}。"))
+        if not confirm("自动下载默认模型？[y/N]"):
+            raise ModelDownloadDeclined
+        download_model(folder)
+
+
 def process(job, skip_preview, console):
     if not job.approved and not (skip_preview or interactive()):
         raise ValueError("试跑需要交互终端。自动化运行时请加 --no-preview。")
     items = job.items()
     action = job.settings["action"]
-    tagger = LocalTagger(job.settings["model_path"]) if action == "tag" else None
+    tagger = None
+    if action == "tag":
+        folder = Path(job.settings["model_path"])
+        allow_download = job.settings.get("offer_model_download", folder == DEFAULT_MODEL_PATH.resolve())
+        callback = (lambda target: offer_model_download(target, console)) if allow_download else None
+        tagger = LocalTagger(folder, download_missing=callback)
     if not job.approved:
         if skip_preview:
             job.approve()
@@ -181,7 +201,7 @@ def process(job, skip_preview, console):
 
 
 def resume_command(output):
-    return f"lizi resume {shlex.quote(str(output))}"
+    return f"yezi resume {shlex.quote(str(output))}"
 
 
 def run_job(args, console):
@@ -192,6 +212,9 @@ def run_job(args, console):
             if settings is None and args.zip is not None:
                 job.set_zip(args.zip)
             return process(job, getattr(args, "no_preview", False), console)
+    except ModelDownloadDeclined:
+        console.print("已取消下载。输入 /model 选择本地模型，或用 --model-path 指定目录。", style="yellow")
+        return 0
     except (KeyboardInterrupt, EOFError):
         console.print("任务已中断。", style="yellow")
         if output is not None:
