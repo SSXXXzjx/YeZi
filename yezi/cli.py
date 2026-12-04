@@ -63,8 +63,12 @@ def interactive():
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+def configured_model_path():
+    return os.environ.get("YEZI_MODEL_PATH") or os.environ.get("LIZI_MODEL_PATH")
+
+
 def model_default():
-    return Path(os.environ.get("LIZI_MODEL_PATH") or DEFAULT_MODEL_PATH).expanduser()
+    return Path(configured_model_path() or DEFAULT_MODEL_PATH).expanduser()
 
 
 def confirm(label, default=False):
@@ -97,7 +101,7 @@ def resolve_job(args):
         settings.update(
             format=args.format, preview=args.preview, zip=args.zip, prompt=instruction if instruction is not None else DEFAULT_PROMPT,
             model_path=str((args.model_path or model_default()).expanduser().resolve()),
-            offer_model_download=args.model_path is None and not os.environ.get("LIZI_MODEL_PATH"),
+            offer_model_download=args.model_path is None and not configured_model_path(),
         )
     elif args.action == "rename":
         if not re.fullmatch(r"[^\\/:*?\"<>|\x00-\x1f]{1,60}", args.prefix) or not args.prefix.strip():

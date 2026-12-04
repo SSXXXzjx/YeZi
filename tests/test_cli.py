@@ -23,8 +23,8 @@ class CliTests(unittest.TestCase):
         self.inputs = []
 
     def run_cli(self, *args, generate=None, accept=False):
-        from lizi.cli import main
-        from lizi.model import LocalTagger
+        from yezi.cli import main
+        from yezi.model import LocalTagger
 
         def record_answer(*unused, **kwargs):
             self.inputs.append(self.output.getvalue())
@@ -32,8 +32,8 @@ class CliTests(unittest.TestCase):
 
         console = Console(file=self.output, color_system=None, width=120)
         with patch.object(LocalTagger, "generate", side_effect=generate), patch(
-            "lizi.cli.prompt", side_effect=record_answer
-        ), patch("lizi.cli.interactive", return_value=True):
+            "yezi.cli.prompt", side_effect=record_answer
+        ), patch("yezi.cli.interactive", return_value=True):
             return main([str(arg) for arg in args], console=console)
 
     def test_preview_shows_two_labels_and_does_not_publish_when_declined(self):
@@ -97,7 +97,7 @@ class CliTests(unittest.TestCase):
             real_link(staged, target)
             raise KeyboardInterrupt
 
-        with patch("lizi.job.os.link", side_effect=interrupted_link):
+        with patch("yezi.job.os.link", side_effect=interrupted_link):
             self.assertEqual(self.run_cli("tag", self.source, "--no-preview", generate=["first"]), 130)
         self.assertEqual(self.run_cli("resume", self.source / "tags", generate=["second", "third"]), 0)
         self.assertEqual((self.source / "tags" / "a.txt").read_text().strip(), "first")
@@ -113,11 +113,11 @@ class CliTests(unittest.TestCase):
             selected.append((tagger.folder, text))
             return "red，bright"
 
-        from lizi.model import LocalTagger
-        with patch.dict("os.environ", {"LIZI_MODEL_PATH": "ignored"}), patch.object(
+        from yezi.model import LocalTagger
+        with patch.dict("os.environ", {"YEZI_MODEL_PATH": "ignored"}), patch.object(
             LocalTagger, "generate", autospec=True, side_effect=generate
         ):
-            from lizi.cli import main
+            from yezi.cli import main
             code = main([
                 "tag", str(self.source), "--output", str(destination), "--no-preview",
                 "--format", "csv", "--prompt-file", str(prompt), "--model-path", str(models),
@@ -162,8 +162,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b"existing")
 
     def test_interactive_commands_update_settings_and_default_input_tags(self):
-        from lizi.cli import main
-        from lizi.model import LocalTagger
+        from yezi.cli import main
+        from yezi.model import LocalTagger
 
         output = self.source.parent / "标签目录 with spaces"
         model = self.source.parent / "模型目录"
@@ -178,7 +178,7 @@ class CliTests(unittest.TestCase):
             return "red, bright"
 
         console = Console(file=self.output, color_system=None, width=100)
-        with patch("lizi.shell.prompt", side_effect=inputs), patch("lizi.cli.interactive", return_value=True), patch.object(
+        with patch("yezi.shell.prompt", side_effect=inputs), patch("yezi.cli.interactive", return_value=True), patch.object(
             LocalTagger, "generate", autospec=True, side_effect=generate,
         ):
             self.assertEqual(main([], console=console), 0)
@@ -192,7 +192,7 @@ class CliTests(unittest.TestCase):
         from prompt_toolkit.completion import CompleteEvent
         from prompt_toolkit.document import Document
 
-        from lizi.shell import ShellCompleter
+        from yezi.shell import ShellCompleter
 
         def choices(text):
             return {item.text for item in ShellCompleter().get_completions(Document(text), CompleteEvent())}
@@ -205,7 +205,7 @@ class CliTests(unittest.TestCase):
 
     def test_interrupted_zip_retries_without_rerunning_inference(self):
         output = self.source / "tags"
-        with patch("lizi.archive.ZipFile.write", side_effect=KeyboardInterrupt):
+        with patch("yezi.archive.ZipFile.write", side_effect=KeyboardInterrupt):
             self.assertEqual(self.run_cli(
                 "tag", self.source, "--no-preview", generate=["cat", "dog", "bird"],
             ), 130)
@@ -216,12 +216,12 @@ class CliTests(unittest.TestCase):
             self.assertIsNone(archive.testzip())
 
     def test_interactive_tools_use_existing_batch_operations(self):
-        from lizi.cli import main
+        from yezi.cli import main
 
         inputs = ["/tools", f"\\tools rename {self.source}", "", "sample",
                   f"/tools resize {self.source}", "", "30", "/exit"]
         console = Console(file=self.output, color_system=None, width=100)
-        with patch("lizi.shell.prompt", side_effect=inputs), patch("lizi.cli.interactive", return_value=True):
+        with patch("yezi.shell.prompt", side_effect=inputs), patch("yezi.cli.interactive", return_value=True):
             self.assertEqual(main([], console=console), 0)
         self.assertTrue((self.source / "renamed" / "sample_000001.jpg").is_file())
         with Image.open(self.source / "resized" / "a.png") as result:
@@ -231,8 +231,8 @@ class CliTests(unittest.TestCase):
 
 
     def test_home_keeps_command_list_hidden_and_run_asks_for_an_image_directory(self):
-        from lizi.cli import main
-        from lizi.model import LocalTagger
+        from yezi.cli import main
+        from yezi.model import LocalTagger
 
         inputs = iter(["/preview off", "run", str(self.source), "/help", "/exit"])
         banner = []
@@ -243,7 +243,7 @@ class CliTests(unittest.TestCase):
             return next(inputs)
 
         console = Console(file=self.output, color_system=None, width=100)
-        with patch("lizi.shell.prompt", side_effect=enter), patch("lizi.cli.interactive", return_value=True), patch.object(
+        with patch("yezi.shell.prompt", side_effect=enter), patch("yezi.cli.interactive", return_value=True), patch.object(
             LocalTagger, "generate", return_value="red",
         ):
             self.assertEqual(main([], console=console), 0)
@@ -255,20 +255,20 @@ class CliTests(unittest.TestCase):
         self.assertIn("/model", self.output.getvalue())
 
     def test_slash_run_accepts_a_path(self):
-        from lizi.cli import main
-        from lizi.model import LocalTagger
+        from yezi.cli import main
+        from yezi.model import LocalTagger
 
         console = Console(file=self.output, color_system=None, width=100)
         inputs = ["/preview off", f"/run {self.source}", "/exit"]
-        with patch("lizi.shell.prompt", side_effect=inputs), patch("lizi.cli.interactive", return_value=True), patch.object(
+        with patch("yezi.shell.prompt", side_effect=inputs), patch("yezi.cli.interactive", return_value=True), patch.object(
             LocalTagger, "generate", return_value="red",
         ):
             self.assertEqual(main([], console=console), 0)
         self.assertTrue((self.source / "tags" / "a.txt").is_file())
 
     def use_model_files(self, folder, answer, *, explicit=False, tty=True):
-        from lizi.cli import main
-        from lizi.model import LocalTagger
+        from yezi.cli import main
+        from yezi.model import LocalTagger
 
         def generate(tagger, path, instruction):
             tagger.ensure_model()
@@ -283,10 +283,10 @@ class CliTests(unittest.TestCase):
         args = ["tag", str(self.source), "--no-preview", "--no-zip"]
         if explicit:
             args += ["--model-path", str(folder)]
-        with patch.dict("os.environ", {"LIZI_MODEL_PATH": ""}), patch("lizi.cli.DEFAULT_MODEL_PATH", folder), patch(
-            "lizi.cli.interactive", return_value=tty,
-        ), patch("lizi.cli.prompt", return_value=answer) as question, patch(
-            "lizi.cli.download_model", side_effect=install,
+        with patch.dict("os.environ", {"YEZI_MODEL_PATH": "", "LIZI_MODEL_PATH": ""}), patch("yezi.cli.DEFAULT_MODEL_PATH", folder), patch(
+            "yezi.cli.interactive", return_value=tty,
+        ), patch("yezi.cli.prompt", return_value=answer) as question, patch(
+            "yezi.cli.download_model", side_effect=install,
         ) as download, patch.object(LocalTagger, "generate", autospec=True, side_effect=generate):
             status = main(args, console=Console(file=self.output, color_system=None))
         return status, question, download
@@ -325,14 +325,14 @@ class CliTests(unittest.TestCase):
 
 
     def test_zip_settings_menu_changes_value_and_return_keeps_it(self):
-        from lizi.cli import main
-        from lizi.model import LocalTagger
+        from yezi.cli import main
+        from yezi.model import LocalTagger
 
         inputs = ["/zip", "/zip", "/preview off", f"/run {self.source}", "/exit"]
         console = Console(file=self.output, color_system=None, width=100)
-        with patch("lizi.shell.prompt", side_effect=inputs), patch("lizi.cli.interactive", return_value=True), patch.object(
+        with patch("yezi.shell.prompt", side_effect=inputs), patch("yezi.cli.interactive", return_value=True), patch.object(
             LocalTagger, "generate", return_value="red",
-        ), patch("lizi.shell.select_zip", side_effect=["off", None]) as menu:
+        ), patch("yezi.shell.select_zip", side_effect=["off", None]) as menu:
             self.assertEqual(main([], console=console), 0)
         self.assertTrue((self.source / "tags" / "a.txt").is_file())
         self.assertFalse((self.source / "tags" / "dataset.zip").exists())
@@ -343,7 +343,7 @@ class CliTests(unittest.TestCase):
         from prompt_toolkit.input import create_pipe_input
         from prompt_toolkit.output import DummyOutput
 
-        from lizi.shell import select_zip
+        from yezi.shell import select_zip
 
         for keys, result in (("\r", None), ("\x1b[A\r", "off"), ("\x1b[A\x1b[A\r", "on"),
                              ("\x1b[A\x1b[B\r", None)):
@@ -355,8 +355,8 @@ class CliTests(unittest.TestCase):
 
 
     def test_model_menu_return_keeps_the_configured_path(self):
-        from lizi.cli import main
-        from lizi.model import LocalTagger
+        from yezi.cli import main
+        from yezi.model import LocalTagger
 
         first_model = self.source.parent / "my model"
         inputs = [f"/model {first_model}", "/model", "3", "/preview off", f"/run {self.source}", "/exit"]
@@ -367,12 +367,39 @@ class CliTests(unittest.TestCase):
             return "red"
 
         console = Console(file=self.output, color_system=None, width=100)
-        with patch("lizi.shell.prompt", side_effect=inputs), patch("lizi.cli.interactive", return_value=True), patch.object(
+        with patch("yezi.shell.prompt", side_effect=inputs), patch("yezi.cli.interactive", return_value=True), patch.object(
             LocalTagger, "generate", autospec=True, side_effect=generate,
         ):
             self.assertEqual(main([], console=console), 0)
         self.assertEqual(seen, [first_model] * 3)
         self.assertIn("3  返回", self.output.getvalue())
+
+
+    def test_resume_accepts_an_existing_task_and_zip_from_before_the_rename(self):
+        self.assertEqual(self.run_cli(
+            "tag", self.source, "--no-preview", generate=["cat", "dog", "bird"],
+        ), 0)
+        output = self.source / "tags"
+        self.assertTrue((output / ".yezi" / "job.sqlite3").is_file())
+        (output / ".yezi").rename(output / ".lizi")
+        archive_path = output / "dataset.zip"
+        with ZipFile(archive_path, "a") as archive:
+            self.assertTrue(archive.comment.startswith(b"yezi:"))
+            archive.comment = archive.comment.replace(b"yezi:", b"lizi:", 1)
+
+        before = archive_path.read_bytes()
+        self.assertEqual(self.run_cli("resume", output, generate=AssertionError("repeated inference")), 0)
+        self.assertEqual(archive_path.read_bytes(), before)
+        self.assertFalse((output / ".yezi").exists())
+
+    def test_new_model_environment_variable_takes_precedence(self):
+        from yezi.cli import parser, resolve_job
+
+        model = self.source.parent / "model"
+        with patch.dict("os.environ", {"YEZI_MODEL_PATH": str(model), "LIZI_MODEL_PATH": "old"}):
+            _, settings = resolve_job(parser().parse_args(["tag", str(self.source)]))
+        self.assertEqual(Path(settings["model_path"]), model)
+        self.assertFalse(settings["offer_model_download"])
 
 
     def test_existing_output_is_not_overwritten(self):

@@ -3,7 +3,7 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "lizi"
+name = "yezi"
 version = "0.1.0"
 description = "叶子 · Local image tagging and batch processing for Linux"
 readme = "README.md"
@@ -11,11 +11,10 @@ requires-python = ">=3.11"
 dynamic = ["dependencies"]
 
 [project.scripts]
-yezi = "lizi.cli:main"
-lizi = "lizi.cli:main"
+yezi = "yezi.cli:main"
 
 [tool.setuptools.dynamic]
 dependencies = { file = ["requirements.txt"] }
 
 [tool.setuptools.packages.find]
-include = ["lizi*"]
+include = ["yezi", "yezi.*"]

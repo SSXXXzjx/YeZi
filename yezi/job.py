@@ -13,7 +13,13 @@ from .images import scan_images, target_names
 
 @contextmanager
 def open_job(output, settings=None):
-    state = output / ".lizi"
+    state = output / ".yezi"
+    legacy_state = output / ".lizi"
+    legacy_database = legacy_state / "job.sqlite3"
+    # Keep older jobs on their original database and lock.
+    if not state.exists() and not state.is_symlink():
+        if legacy_state.is_symlink() or legacy_database.exists() or legacy_database.is_symlink():
+            state = legacy_state
     database = state / "job.sqlite3"
     if settings is None and not database.is_file():
         raise ValueError(f"找不到任务记录：{output}")

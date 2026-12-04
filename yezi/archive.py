@@ -7,7 +7,9 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 def package_dataset(job, items, progress):
     target = job.output / "dataset.zip"
-    owner = f"lizi:{job.archive_id()}:".encode()
+    archive_id = job.archive_id()
+    owner = f"yezi:{archive_id}:".encode()
+    legacy_owner = f"lizi:{archive_id}:".encode()
     pairs = []
     manifest = []
     for item in items:
@@ -18,7 +20,8 @@ def package_dataset(job, items, progress):
         image_stat, label_stat = image.stat(), label.stat()
         manifest.append((image_name, label.name, image_stat.st_size, image_stat.st_mtime_ns,
                          label_stat.st_size, label_stat.st_mtime_ns))
-    comment = owner + hashlib.sha256(json.dumps(manifest).encode()).hexdigest().encode()
+    fingerprint = hashlib.sha256(json.dumps(manifest).encode()).hexdigest().encode()
+    comment = owner + fingerprint
 
     if target.is_symlink():
         raise ValueError(f"ZIP 输出路径指向符号链接：{target}")
@@ -29,9 +32,9 @@ def package_dataset(job, items, progress):
                 previous = archive.comment
         except BadZipFile:
             previous = b""
-        if not previous.startswith(owner):
+        if not previous.startswith((owner, legacy_owner)):
             raise ValueError(f"ZIP 已存在：{target}。请移动该文件后继续，或关闭 ZIP。")
-        if previous == comment:
+        if previous in (comment, legacy_owner + fingerprint):
             return target
 
     try:

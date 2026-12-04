@@ -4,7 +4,7 @@ from io import StringIO
 
 from rich.console import Console
 
-from lizi.shell import show_banner
+from yezi.shell import show_banner
 
 
 class BannerTests(unittest.TestCase):
