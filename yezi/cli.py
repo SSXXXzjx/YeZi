@@ -8,7 +8,6 @@ from pathlib import Path
 
 from filelock import Timeout
 from PIL import Image
-from prompt_toolkit import prompt
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
@@ -18,6 +17,7 @@ from .archive import package_dataset
 from .images import FORMATS, label_bytes, write_image
 from .job import open_job
 from .model import DEFAULT_MODEL_PATH, DEFAULT_PROMPT, MODEL_ID, LocalTagger, download_model
+from .shell import run_shell, select_option
 
 
 ACTIONS = {"tag": ("打标签", "tags"), "rename": ("重命名", "renamed"), "resize": ("缩放", "resized")}
@@ -71,17 +71,6 @@ def model_default():
     return Path(configured_model_path() or DEFAULT_MODEL_PATH).expanduser()
 
 
-def confirm(label, default=False):
-    while True:
-        answer = prompt(label + "  ").strip().lower()
-        if not answer:
-            return default
-        if answer in {"y", "yes", "是"}:
-            return True
-        if answer in {"n", "no", "否"}:
-            return False
-
-
 def resolve_job(args):
     if args.action == "resume":
         return args.output.expanduser().resolve(), None
@@ -130,7 +119,7 @@ def preview(job, items, tagger, console):
             bar.update()
     for (raw, _), item in zip(samples, items):
         console.print(Panel(Text(raw), title=Text(item["source"]), border_style="green"))
-    if not confirm("使用这些设置继续整个任务？[y/N]"):
+    if not select_option("使用这些设置继续整个任务？", [(True, "继续打标签")]):
         console.print("试跑已结束。可修改设置重试，或用 resume 继续。")
         return False
     job.approve(samples)
@@ -146,7 +135,7 @@ def offer_model_download(folder, console):
         raise RuntimeError(f"默认模型缺失或不完整：{folder}。请在交互终端确认下载，或用 --model-path 指定本地模型。")
     with tqdm.external_write_mode(file=console.file):
         console.print(Text(f"默认模型缺失或不完整。将下载 {MODEL_ID}（约 17.5 GB）到 {folder}。"))
-        if not confirm("自动下载默认模型？[y/N]"):
+        if not select_option("自动下载默认模型？", [(True, "开始下载")]):
             raise ModelDownloadDeclined
         download_model(folder)
 
@@ -244,7 +233,5 @@ def main(argv=None, *, console=None):
     if not interactive():
         root.print_help()
         return 0
-
-    from .shell import run_shell
 
     return run_shell(console, model_default(), lambda command: run_job(command, console))

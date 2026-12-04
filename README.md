@@ -24,8 +24,9 @@ yezi
 | `/run` | 开始打标签 |
 | `/model` · `/prompt` · `/output` | 设置模型、提示词和输出目录 |
 | `/preview` · `/format` | 设置试跑和标签格式 |
-| `/zip` | 用 ↑↓ 和 Enter 设置 ZIP，默认开启 |
+| `/zip` | 设置 ZIP，默认开启 |
 | `/tools` · `/resume` | 批量重命名、缩放或继续任务 |
+| `/clear` | 清屏并回到首页 |
 | `/help` | 查看全部命令 |
 
-输入 `/` 或 `\` 补全命令。标签默认写到图片目录下的 `tags/`，全部成功后生成 `dataset.zip`。
+用 ↑↓ 选择菜单项，按 Enter 确认，按 Esc 返回。输入 `/` 或 `\` 补全命令。标签默认写到图片目录下的 `tags/`，全部成功后生成 `dataset.zip`。

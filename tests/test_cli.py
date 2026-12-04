@@ -28,11 +28,11 @@ class CliTests(unittest.TestCase):
 
         def record_answer(*unused, **kwargs):
             self.inputs.append(self.output.getvalue())
-            return "y" if accept else "n"
+            return True if accept else None
 
         console = Console(file=self.output, color_system=None, width=120)
         with patch.object(LocalTagger, "generate", side_effect=generate), patch(
-            "yezi.cli.prompt", side_effect=record_answer
+            "yezi.cli.select_option", side_effect=record_answer
         ), patch("yezi.cli.interactive", return_value=True):
             return main([str(arg) for arg in args], console=console)
 
@@ -198,6 +198,7 @@ class CliTests(unittest.TestCase):
             return {item.text for item in ShellCompleter().get_completions(Document(text), CompleteEvent())}
 
         self.assertIn("/model ", choices("/mo"))
+        self.assertIn("/clear", choices("/cl"))
         self.assertIn("\\model ", choices("\\mo"))
         self.assertEqual(choices("/tools re"), {"rename ", "resize "})
         self.assertEqual(choices("\\zip o"), {"on", "off"})
@@ -218,16 +219,18 @@ class CliTests(unittest.TestCase):
     def test_interactive_tools_use_existing_batch_operations(self):
         from yezi.cli import main
 
-        inputs = ["/tools", f"\\tools rename {self.source}", "", "sample",
+        inputs = ["/tools", "/tools", str(self.source), "", "sample",
                   f"/tools resize {self.source}", "", "30", "/exit"]
         console = Console(file=self.output, color_system=None, width=100)
-        with patch("yezi.shell.prompt", side_effect=inputs), patch("yezi.cli.interactive", return_value=True):
+        with patch("yezi.shell.prompt", side_effect=inputs), patch(
+            "yezi.shell.select_option", side_effect=[None, "rename"],
+        ) as menu, patch("yezi.cli.interactive", return_value=True):
             self.assertEqual(main([], console=console), 0)
         self.assertTrue((self.source / "renamed" / "sample_000001.jpg").is_file())
         with Image.open(self.source / "resized" / "a.png") as result:
             self.assertEqual(result.size, (30, 20))
-        self.assertIn("/tools rename", self.output.getvalue())
-        self.assertIn("/tools resize", self.output.getvalue())
+        self.assertEqual(menu.call_count, 2)
+        self.assertEqual(dict(menu.call_args.args[1]), {"rename": "批量重命名", "resize": "等比例缩放"})
 
 
     def test_home_keeps_command_list_hidden_and_run_asks_for_an_image_directory(self):
@@ -285,7 +288,7 @@ class CliTests(unittest.TestCase):
             args += ["--model-path", str(folder)]
         with patch.dict("os.environ", {"YEZI_MODEL_PATH": "", "LIZI_MODEL_PATH": ""}), patch("yezi.cli.DEFAULT_MODEL_PATH", folder), patch(
             "yezi.cli.interactive", return_value=tty,
-        ), patch("yezi.cli.prompt", return_value=answer) as question, patch(
+        ), patch("yezi.cli.select_option", return_value=answer) as question, patch(
             "yezi.cli.download_model", side_effect=install,
         ) as download, patch.object(LocalTagger, "generate", autospec=True, side_effect=generate):
             status = main(args, console=Console(file=self.output, color_system=None))
@@ -293,65 +296,69 @@ class CliTests(unittest.TestCase):
 
     def test_missing_default_model_requires_consent_and_then_is_reused(self):
         folder = self.source.parent / "model"
-        status, question, download = self.use_model_files(folder, "")
+        status, question, download = self.use_model_files(folder, None)
         self.assertEqual(status, 0)
         self.assertIn("自动下载", question.call_args.args[0])
         download.assert_not_called()
         self.assertFalse((self.source / "tags" / "a.txt").exists())
-        status, question, download = self.use_model_files(folder, "y")
+        status, question, download = self.use_model_files(folder, True)
         self.assertEqual(status, 0)
         question.assert_called_once()
         download.assert_called_once_with(folder)
         self.assertTrue((self.source / "tags" / "a.txt").is_file())
         (self.source / "tags" / "a.txt").unlink()
-        status, question, download = self.use_model_files(folder, "n")
+        status, question, download = self.use_model_files(folder, None)
         self.assertEqual(status, 0)
         self.assertTrue((self.source / "tags" / "a.txt").is_file())
         question.assert_not_called()
         download.assert_not_called()
 
     def test_missing_explicit_model_does_not_prompt_or_download(self):
-        status, question, download = self.use_model_files(self.source.parent / "model", "y", explicit=True)
+        status, question, download = self.use_model_files(self.source.parent / "model", True, explicit=True)
         self.assertEqual(status, 1)
         question.assert_not_called()
         download.assert_not_called()
 
     def test_missing_default_model_in_a_script_reports_local_model_requirement(self):
-        status, question, download = self.use_model_files(self.source.parent / "model", "y", tty=False)
+        status, question, download = self.use_model_files(self.source.parent / "model", True, tty=False)
         self.assertEqual(status, 1)
         question.assert_not_called()
         download.assert_not_called()
         self.assertIn("--model-path", self.output.getvalue())
 
 
-    def test_zip_settings_menu_changes_value_and_return_keeps_it(self):
+    def test_settings_menus_save_values_and_return_keeps_them(self):
         from yezi.cli import main
         from yezi.model import LocalTagger
 
-        inputs = ["/zip", "/zip", "/preview off", f"/run {self.source}", "/exit"]
+        inputs = ["/zip", "/zip", "/preview", "/format", f"/run {self.source}", "/exit"]
         console = Console(file=self.output, color_system=None, width=100)
         with patch("yezi.shell.prompt", side_effect=inputs), patch("yezi.cli.interactive", return_value=True), patch.object(
             LocalTagger, "generate", return_value="red",
-        ), patch("yezi.shell.select_zip", side_effect=["off", None]) as menu:
+        ), patch("yezi.shell.select_option", side_effect=["off", None, "off", "json"]) as menu:
             self.assertEqual(main([], console=console), 0)
-        self.assertTrue((self.source / "tags" / "a.txt").is_file())
+        self.assertTrue((self.source / "tags" / "a.json").is_file())
         self.assertFalse((self.source / "tags" / "dataset.zip").exists())
-        self.assertEqual([call.args for call in menu.call_args_list], [(True,), (False,)])
+        self.assertEqual(
+            [call.args[0] for call in menu.call_args_list],
+            ["打包数据集", "打包数据集", "两张图试跑", "标签格式"],
+        )
+        self.assertEqual([call.kwargs["current"] for call in menu.call_args_list], ["开启", "关闭", "开启", "TXT"])
 
-    def test_zip_arrow_keys_and_enter_select_an_option(self):
+    def test_menus_use_arrow_keys_and_enter(self):
         from prompt_toolkit.application import create_app_session
         from prompt_toolkit.input import create_pipe_input
         from prompt_toolkit.output import DummyOutput
 
-        from yezi.shell import select_zip
+        from yezi.shell import select_option
 
-        for keys, result in (("\r", None), ("\x1b[A\r", "off"), ("\x1b[A\x1b[A\r", "on"),
-                             ("\x1b[A\x1b[B\r", None)):
+        for keys, result in (("\r", None), ("1\r", None), ("\x1b[A\r", "off"),
+                             ("\x1b[A\x1b[A\r", "on"), ("\x1b[A\x1b[B\r", None), ("\x1b", None)):
             with self.subTest(keys=keys), create_pipe_input() as stream, create_app_session(
                 input=stream, output=DummyOutput(),
             ):
                 stream.send_text(keys)
-                self.assertEqual(select_zip(True), result)
+                self.assertEqual(select_option("打包数据集", [("on", "开启"), ("off", "关闭")]), result)
 
 
     def test_model_menu_return_keeps_the_configured_path(self):
@@ -359,7 +366,7 @@ class CliTests(unittest.TestCase):
         from yezi.model import LocalTagger
 
         first_model = self.source.parent / "my model"
-        inputs = [f"/model {first_model}", "/model", "3", "/preview off", f"/run {self.source}", "/exit"]
+        inputs = [f"/model {first_model}", "/model", "/preview off", f"/run {self.source}", "/exit"]
         seen = []
 
         def generate(tagger, path, instruction):
@@ -369,10 +376,10 @@ class CliTests(unittest.TestCase):
         console = Console(file=self.output, color_system=None, width=100)
         with patch("yezi.shell.prompt", side_effect=inputs), patch("yezi.cli.interactive", return_value=True), patch.object(
             LocalTagger, "generate", autospec=True, side_effect=generate,
-        ):
+        ), patch("yezi.shell.select_option", return_value=None) as menu:
             self.assertEqual(main([], console=console), 0)
         self.assertEqual(seen, [first_model] * 3)
-        self.assertIn("3  返回", self.output.getvalue())
+        self.assertEqual(menu.call_args.kwargs["current"], first_model)
 
 
     def test_resume_accepts_an_existing_task_and_zip_from_before_the_rename(self):

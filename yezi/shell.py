@@ -28,6 +28,7 @@ COMMANDS = {
     "tools": "批量重命名和缩放",
     "resume": "继续已有任务",
     "help": "全部命令",
+    "clear": "清屏并显示首页",
     "run": "开始打标签",
     "tag": "指定图片目录并打标签",
     "prompt-file": "从文件读取提示词",
@@ -126,10 +127,9 @@ def path_value(value):
     return Path(value).expanduser()
 
 
-
-def select_zip(current):
-    options = (*SWITCH_OPTIONS, (None, "返回"))
-    selected = len(options) - 1
+def select_option(title, options, *, current=None):
+    choices = (*options, (None, "返回"))
+    selected = len(choices) - 1
     bindings = KeyBindings()
 
     @bindings.add("up")
@@ -140,11 +140,11 @@ def select_zip(current):
     @bindings.add("down")
     def move_down(event):
         nonlocal selected
-        selected = min(len(options) - 1, selected + 1)
+        selected = min(len(choices) - 1, selected + 1)
 
     @bindings.add("enter")
     def accept(event):
-        event.app.exit(result=options[selected][0])
+        event.app.exit(result=choices[selected][0])
 
     @bindings.add("escape")
     def cancel(event):
@@ -155,15 +155,17 @@ def select_zip(current):
         event.app.exit(exception=KeyboardInterrupt())
 
     def rows():
-        lines = [("class:brand", f"打包数据集 · 当前{'开启' if current else '关闭'}\n")]
-        for index, (_, label) in enumerate(options):
+        lines = [("class:brand", f"{title}\n")]
+        if current is not None:
+            lines.append(("", f"当前 · {current}\n"))
+        for index, (_, label) in enumerate(choices):
             active = index == selected
             lines.append(("class:brand" if active else "", f"{'❯' if active else ' '} {label}\n"))
         lines.append(("", "↑↓ 选择 · Enter 确认"))
         return lines
 
     control = FormattedTextControl(rows, focusable=True, show_cursor=False)
-    window = Window(control, height=len(options) + 2)
+    window = Window(control, height=len(choices) + 2 + (current is not None), wrap_lines=False)
     return Application(layout=Layout(window), key_bindings=bindings, style=PROMPT_STYLE).run()
 
 
@@ -185,10 +187,13 @@ class Shell:
         completer = self.completer.files if files else self.completer.directories
         return self.ask(label, default=default, completer=completer)
 
-    def run(self):
+    def show_home(self):
         if self.console.is_terminal and not self.console.is_dumb_terminal:
             self.console.clear()
         show_banner(self.console)
+
+    def run(self):
+        self.show_home()
         while True:
             try:
                 text = prompt(
@@ -213,6 +218,8 @@ class Shell:
             return True
         if name == "help":
             show_commands(self.console, COMMANDS)
+        elif name == "clear":
+            self.show_home()
         elif name == "settings":
             self.show_settings()
         elif name == "tools":
@@ -232,27 +239,11 @@ class Shell:
                 self.run_job(Namespace(action="tag", source=path_value(folder), **self.options))
         return False
 
-    def select_setting(self, title, options, *, current=None):
-        choices = [*options, (None, "返回")]
-        self.console.print(Text(title, style="bold #a8e6a2"))
-        if current is not None:
-            self.console.print(Text(f"当前 · {current}", style="dim"))
-        for number, (_, label) in enumerate(choices, 1):
-            self.console.print(Text(f"{number}  {label}"))
-        by_number = {str(number): value for number, (value, _) in enumerate(choices, 1)}
-        while True:
-            answer = self.ask("选择（回车返回）")
-            if not answer:
-                return None
-            if answer in by_number:
-                return by_number[answer]
-            self.console.print(Text(f"请输入 1 到 {len(choices)}。", style="red"))
-
     def set_value(self, name, argument):
         current = self.options[name]
         if name == "format":
             if not argument:
-                argument = self.select_setting(
+                argument = select_option(
                     COMMANDS[name], [(value, value.upper()) for value in FORMATS], current=current.upper(),
                 )
             if argument is None:
@@ -263,7 +254,7 @@ class Shell:
             self.console.print(f"标签格式 · {self.options[name].upper()}")
             return
         if not argument:
-            argument = select_zip(current) if name == "zip" else self.select_setting(
+            argument = select_option(
                 COMMANDS[name], SWITCH_OPTIONS, current="开启" if current else "关闭",
             )
         if argument is None:
@@ -279,7 +270,7 @@ class Shell:
             key = "model_path" if name == "model" else name
             fallback = self.default_model if name == "model" else "图片目录下的 tags/"
             if not argument:
-                selected = self.select_setting(
+                selected = select_option(
                     COMMANDS[name], [("edit", "输入目录"), ("default", "恢复默认")],
                     current=self.options[key] or fallback,
                 )
@@ -299,7 +290,7 @@ class Shell:
             options = [("file", "选择提示词文件")]
             if name == "prompt":
                 options = [("edit", "输入提示词"), *options, ("default", "恢复默认")]
-            selected = self.select_setting(COMMANDS[name], options, current=self.prompt_summary())
+            selected = select_option(COMMANDS[name], options, current=self.prompt_summary())
             if selected is None:
                 return
             if selected == "file":
@@ -343,9 +334,9 @@ class Shell:
     def tools(self, argument):
         action, _, folder = argument.partition(" ")
         if not action:
-            for tool, label in TOOLS.items():
-                self.console.print(Text(f"/tools {tool} [图片目录]  ·  {label}", style="#94d88b"))
-            return
+            action = select_option("批量工具", TOOLS.items())
+            if action is None:
+                return
         if action not in TOOLS:
             raise ValueError("可用工具为 /tools rename 和 /tools resize")
         folder = folder or self.choose_path("图片目录")

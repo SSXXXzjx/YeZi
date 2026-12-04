@@ -80,3 +80,17 @@ class BannerTests(unittest.TestCase):
                     self.assertTrue(output.startswith("\x1b[2J"), repr(output[:60]))
                 else:
                     self.assertNotIn("\x1b", output)
+
+
+    def test_clear_command_redraws_home(self):
+        stream = StringIO()
+        console = Console(
+            file=stream, width=80, force_terminal=True, legacy_windows=False,
+            _environ={"TERM": "xterm"}, color_system=None,
+        )
+        with patch("yezi.shell.prompt", side_effect=["/zip off", "/clear", "/settings", "/exit"]):
+            run_shell(console, Path("/hy-tmp/models"), lambda _: None)
+        output = stream.getvalue()
+        self.assertEqual(output.count("\x1b[2J"), 2)
+        self.assertEqual(output.count("本地图片标注"), 2)
+        self.assertIn("关闭", output.split("\x1b[2J")[-1])
