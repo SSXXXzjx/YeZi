@@ -11,9 +11,11 @@ Linux 终端里的本地图片标注工具。支持两张图试跑、断点续�
 ```bash
 git clone https://github.com/SSXXXzjx/YeZi.git
 cd YeZi
-python -m pip install -e .
+pip install -r requirements.txt
 yezi
 ```
+
+从改名前的版本升级时，先更新源码，再用同一个 `pip` 执行一次 `pip uninstall -y lizi`，然后按上面的方式安装。
 
 进入叶子后，输入 `/run /图片目录` 开始。已有模型可用 `/model /模型目录` 或环境变量 `YEZI_MODEL_PATH` 指定。默认目录缺少模型时，会先询问是否下载。
 

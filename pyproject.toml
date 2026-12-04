@@ -14,7 +14,7 @@ dynamic = ["dependencies"]
 yezi = "yezi.cli:main"
 
 [tool.setuptools.dynamic]
-dependencies = { file = ["requirements.txt"] }
+dependencies = { file = ["requirements-runtime.txt"] }
 
 [tool.setuptools.packages.find]
 include = ["yezi", "yezi.*"]
