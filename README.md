@@ -16,6 +16,19 @@ lizi
 
 打标签时，栗子优先使用本机 CUDA，CPU 也可运行。环境中已有 Accelerate 时，CUDA 推理可自动分配设备；否则整个模型放在当前 CUDA 设备上。默认 8B 模型权重约 17 GB，推理还需要额外的显存或内存。批量重命名和缩放可直接使用。
 
+### 更新已有安装
+
+如果之前用普通方式安装，拉取代码后还要更新终端里的 `lizi` 命令。在原来运行栗子的 Python 环境中执行：
+
+```bash
+cd /hy-tmp/LiZi
+git pull --ff-only
+python3.11 -m pip install -e .
+lizi
+```
+
+用 `-e` 安装后，`lizi` 直接读取这个代码目录。以后只更新 Python 源码时，拉取后重新启动即可。依赖或命令入口有变化时再运行安装命令。在仓库目录中用 `python3.11 -m lizi` 也能直接启动当前源码。
+
 ## 模型
 
 已有模型时，在菜单里先填本地模型目录，或用 `--model-path`。路径优先级为 `--model-path` → `LIZI_MODEL_PATH` → `/hy-tmp/models/`。标签在本地生成。
