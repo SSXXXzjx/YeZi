@@ -230,7 +230,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("/tools resize", self.output.getvalue())
 
 
-    def test_home_is_text_only_and_run_asks_for_an_image_directory(self):
+    def test_home_keeps_command_list_hidden_and_run_asks_for_an_image_directory(self):
         from lizi.cli import main
         from lizi.model import LocalTagger
 
@@ -328,16 +328,31 @@ class CliTests(unittest.TestCase):
         from lizi.cli import main
         from lizi.model import LocalTagger
 
-        inputs = ["/zip", "2", "/zip", "3", "/preview", "2", f"/run {self.source}", "/exit"]
+        inputs = ["/zip", "/zip", "/preview off", f"/run {self.source}", "/exit"]
         console = Console(file=self.output, color_system=None, width=100)
         with patch("lizi.shell.prompt", side_effect=inputs), patch("lizi.cli.interactive", return_value=True), patch.object(
             LocalTagger, "generate", return_value="red",
-        ):
+        ), patch("lizi.shell.select_zip", side_effect=["off", None]) as menu:
             self.assertEqual(main([], console=console), 0)
         self.assertTrue((self.source / "tags" / "a.txt").is_file())
         self.assertFalse((self.source / "tags" / "dataset.zip").exists())
-        for line in ("1  开启", "2  关闭", "3  返回"):
-            self.assertIn(line, self.output.getvalue())
+        self.assertEqual([call.args for call in menu.call_args_list], [(True,), (False,)])
+
+    def test_zip_arrow_keys_and_enter_select_an_option(self):
+        from prompt_toolkit.application import create_app_session
+        from prompt_toolkit.input import create_pipe_input
+        from prompt_toolkit.output import DummyOutput
+
+        from lizi.shell import select_zip
+
+        for keys, result in (("\r", None), ("\x1b[A\r", "off"), ("\x1b[A\x1b[A\r", "on"),
+                             ("\x1b[A\x1b[B\r", None)):
+            with self.subTest(keys=keys), create_pipe_input() as stream, create_app_session(
+                input=stream, output=DummyOutput(),
+            ):
+                stream.send_text(keys)
+                self.assertEqual(select_zip(True), result)
+
 
     def test_model_menu_return_keeps_the_configured_path(self):
         from lizi.cli import main

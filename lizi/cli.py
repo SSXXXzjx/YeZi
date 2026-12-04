@@ -229,7 +229,10 @@ def run_job(args, console):
 
 
 def main(argv=None, *, console=None):
-    console = console or Console(stderr=True, markup=False, highlight=False)
+    console = console or Console(
+        stderr=True, markup=False, highlight=False,
+        force_terminal=None if sys.stderr.isatty() else False,
+    )
     root = parser()
     args = root.parse_args(argv)
     if args.action is not None:

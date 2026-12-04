@@ -1,15 +1,20 @@
 from argparse import Namespace
 from pathlib import Path
+from platform import python_version
 
 from prompt_toolkit import prompt
+from prompt_toolkit.application import Application
 from prompt_toolkit.completion import Completer, Completion, PathCompleter
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import FormattedText
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.layout import FormattedTextControl, Layout, Window
 from prompt_toolkit.styles import Style
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from .brand import LEAF_GREEN, LEAF_GREEN_256, LEAF_LOGOS
 from .images import FORMATS
 from .model import MODEL_ID
 
@@ -93,10 +98,17 @@ def show_commands(console, names):
 
 
 def show_banner(console):
+    color = {"truecolor": LEAF_GREEN, "256": LEAF_GREEN_256}.get(console.color_system, "green")
+    for width, logo in LEAF_LOGOS:
+        if width < console.width:
+            console.print(Text(logo, style=color, no_wrap=True))
+            console.print()
+            break
     console.print(Text.assemble(
-        ("叶子", "bold #a8e6a2"),
+        ("叶子", "bold green"),
         ("  本地图片标注", "dim"),
     ))
+    console.print(Text(f"Python {python_version()}", style="dim"))
     console.print(Text("输入图片目录或 /run 开始打标签，输入 /help 查看命令。", style="dim"))
 
 
@@ -107,6 +119,47 @@ def path_value(value):
     if not value:
         raise ValueError("请输入路径")
     return Path(value).expanduser()
+
+
+
+def select_zip(current):
+    options = (*SWITCH_OPTIONS, (None, "返回"))
+    selected = len(options) - 1
+    bindings = KeyBindings()
+
+    @bindings.add("up")
+    def move_up(event):
+        nonlocal selected
+        selected = max(0, selected - 1)
+
+    @bindings.add("down")
+    def move_down(event):
+        nonlocal selected
+        selected = min(len(options) - 1, selected + 1)
+
+    @bindings.add("enter")
+    def accept(event):
+        event.app.exit(result=options[selected][0])
+
+    @bindings.add("escape")
+    def cancel(event):
+        event.app.exit()
+
+    @bindings.add("c-c")
+    def interrupt(event):
+        event.app.exit(exception=KeyboardInterrupt())
+
+    def rows():
+        lines = [("class:brand", f"打包数据集 · 当前{'开启' if current else '关闭'}\n")]
+        for index, (_, label) in enumerate(options):
+            active = index == selected
+            lines.append(("class:brand" if active else "", f"{'❯' if active else ' '} {label}\n"))
+        lines.append(("", "↑↓ 选择 · Enter 确认"))
+        return lines
+
+    control = FormattedTextControl(rows, focusable=True, show_cursor=False)
+    window = Window(control, height=len(options) + 2)
+    return Application(layout=Layout(window), key_bindings=bindings, style=PROMPT_STYLE).run()
 
 
 class Shell:
@@ -203,7 +256,7 @@ class Shell:
             self.console.print(f"标签格式 · {self.options[name].upper()}")
             return
         if not argument:
-            argument = self.select_setting(
+            argument = select_zip(current) if name == "zip" else self.select_setting(
                 COMMANDS[name], SWITCH_OPTIONS, current="开启" if current else "关闭",
             )
         if argument is None:
