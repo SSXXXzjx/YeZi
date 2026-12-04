@@ -15,7 +15,7 @@ python -m pip install --no-deps .
 lizi
 ```
 
-运行 8B 模型建议使用 NVIDIA GPU，并按显卡驱动安装匹配的 CUDA 版 PyTorch 和 torchvision。权重约 17 GB，推理还需要额外的显存或内存。CPU 也可加载，速度取决于硬件。 [PyTorch 安装说明](https://pytorch.org/get-started/locally/)
+运行打标签前，请按运行环境另行安装匹配版本的 PyTorch 和 torchvision。运行 8B 模型建议使用 NVIDIA GPU，并选择与显卡驱动匹配的 CUDA 版本。权重约 17 GB，推理还需要额外的显存或内存。CPU 也可加载，速度取决于硬件。 [PyTorch 安装说明](https://pytorch.org/get-started/locally/)
 
 ## 模型
 

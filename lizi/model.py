@@ -94,7 +94,7 @@ class LocalTagger:
                 attn_implementation="sdpa", local_files_only=True, use_safetensors=True,
             ).eval()
         except ImportError as error:
-            raise RuntimeError(f"模型依赖加载失败。请安装 python -m pip install -r requirements.txt。{error}") from error
+            raise RuntimeError(f"模型依赖加载失败。请按 README 安装项目依赖及匹配版本的 PyTorch 和 torchvision。{error}") from error
         except (OSError, ValueError, RuntimeError) as error:
             raise RuntimeError(f"模型加载失败。{error}") from error
 
