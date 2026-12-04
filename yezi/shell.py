@@ -10,7 +10,6 @@ from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import FormattedTextControl, Layout, Window
 from prompt_toolkit.styles import Style
-from rich.align import Align
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -100,8 +99,10 @@ def show_commands(console, names):
 
 def show_banner(console):
     color = {"truecolor": LEAF_GREEN, "256": LEAF_GREEN_256}.get(console.color_system, "green")
+    panel_width = min(48, console.width)
     for width, logo in LEAF_LOGOS:
         if width < console.width:
+            panel_width = width
             console.print(Text(logo, style=color, no_wrap=True))
             console.print()
             break
@@ -113,8 +114,7 @@ def show_banner(console):
         ("\n输入 /help 查看命令", "dim"),
         justify="center",
     )
-    panel = Panel(intro, width=min(48, console.width), border_style=color)
-    console.print(Align.center(panel, pad=False))
+    console.print(Panel(intro, width=panel_width, border_style=color))
 
 
 def path_value(value):

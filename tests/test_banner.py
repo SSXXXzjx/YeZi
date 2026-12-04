@@ -49,14 +49,16 @@ class BannerTests(unittest.TestCase):
         self.assertNotIn("\x1b", self.render(80))
         self.assertIn("叶子", self.render(20))
 
-    def test_intro_panel_is_centered_at_different_widths(self):
-        for width in (80, 36):
+    def test_intro_panel_is_aligned_with_the_logo_at_different_widths(self):
+        for width in (160, 80, 36):
             with self.subTest(width=width):
-                lines = self.render(width).splitlines()
-                top = next(line for line in lines if "╭" in line)
-                left = top.index("╭")
-                right = top.index("╮")
-                self.assertLessEqual(abs(left - (width - right - 1)), 1)
+                output = self.render(width)
+                logo = self.logo_of(output)
+                lines = output.splitlines()
+                top = lines[len(logo) + 1]
+                self.assertTrue(top.startswith("╭"))
+                self.assertTrue(top.endswith("╮"))
+                self.assertEqual(len(top), max(map(len, logo)))
                 for text in ("叶子", "本地图片标注", "Python", "/run", "/help"):
                     line = next(line for line in lines if text in line)
                     content = line.strip().strip("│")
