@@ -269,7 +269,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(main([], console=console), 0)
         self.assertTrue((self.source / "tags" / "a.txt").is_file())
 
-    def use_model_files(self, folder, answer, *, explicit=False, tty=True):
+    def use_model_files(self, folder, answer, *, explicit=False, tty=True, default_folder=None):
         from yezi.cli import main
         from yezi.model import LocalTagger
 
@@ -277,7 +277,7 @@ class CliTests(unittest.TestCase):
             tagger.ensure_model()
             return "red"
 
-        def install(path):
+        def install(path, model_id):
             path.mkdir(parents=True, exist_ok=True)
             (path / "config.json").write_text('{"model_type":"qwen3_vl"}', encoding="utf-8")
             for name in ("model.safetensors", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja"):
@@ -286,7 +286,7 @@ class CliTests(unittest.TestCase):
         args = ["tag", str(self.source), "--no-preview", "--no-zip"]
         if explicit:
             args += ["--model-path", str(folder)]
-        with patch.dict("os.environ", {"YEZI_MODEL_PATH": "", "LIZI_MODEL_PATH": ""}), patch("yezi.cli.DEFAULT_MODEL_PATH", folder), patch(
+        with patch.dict("os.environ", {"YEZI_MODEL_PATH": "", "LIZI_MODEL_PATH": ""}), patch("yezi.cli.DEFAULT_MODEL_PATH", default_folder or folder), patch(
             "yezi.cli.interactive", return_value=tty,
         ), patch("yezi.cli.select_option", return_value=answer) as question, patch(
             "yezi.cli.download_model", side_effect=install,
@@ -304,7 +304,9 @@ class CliTests(unittest.TestCase):
         status, question, download = self.use_model_files(folder, True)
         self.assertEqual(status, 0)
         question.assert_called_once()
-        download.assert_called_once_with(folder)
+        from yezi.model import MODEL_ID
+
+        download.assert_called_once_with(folder, MODEL_ID)
         self.assertTrue((self.source / "tags" / "a.txt").is_file())
         (self.source / "tags" / "a.txt").unlink()
         status, question, download = self.use_model_files(folder, None)
@@ -313,8 +315,42 @@ class CliTests(unittest.TestCase):
         question.assert_not_called()
         download.assert_not_called()
 
+    def test_missing_default_directory_prompts_even_if_explicitly_configured(self):
+        status, question, download = self.use_model_files(
+            self.source.parent / "model", None, explicit=True,
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("自动下载", question.call_args.args[0])
+        download.assert_not_called()
+
+    def test_model_catalog_downloads_selected_repo_and_uses_it_for_run(self):
+        from yezi.cli import main
+        from yezi.model import LocalTagger
+
+        repo_id = "Qwen/Qwen3-VL-4B-Instruct"
+        model_root = self.source.parent / "models"
+        downloaded = model_root / "Qwen3-VL-4B-Instruct"
+        inputs = ["/model", "/preview off", f"/run {self.source}", "/exit"]
+        models = []
+
+        def generate(tagger, path, instruction):
+            models.append(tagger.folder)
+            return "red"
+
+        console = Console(file=self.output, color_system=None)
+        with patch.dict("os.environ", {"YEZI_MODEL_PATH": "", "LIZI_MODEL_PATH": ""}), patch(
+            "yezi.cli.DEFAULT_MODEL_PATH", model_root,
+        ), patch("yezi.shell.prompt", side_effect=inputs), patch(
+            "yezi.cli.interactive", return_value=True,
+        ), patch("yezi.shell.select_option", side_effect=[repo_id, "download"]), patch(
+            "yezi.shell.download_model",
+        ) as download, patch.object(LocalTagger, "generate", autospec=True, side_effect=generate):
+            self.assertEqual(main([], console=console), 0)
+        download.assert_called_once_with(downloaded, repo_id)
+        self.assertEqual(models, [downloaded] * 3)
+
     def test_missing_explicit_model_does_not_prompt_or_download(self):
-        status, question, download = self.use_model_files(self.source.parent / "model", True, explicit=True)
+        status, question, download = self.use_model_files(self.source.parent / "custom", True, explicit=True, default_folder=self.source.parent / "default")
         self.assertEqual(status, 1)
         question.assert_not_called()
         download.assert_not_called()

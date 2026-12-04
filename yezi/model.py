@@ -6,6 +6,10 @@ from PIL import Image, ImageOps
 
 MODEL_ID = "DreamFast/Qwen3-VL-8B-Heretic-1.3.0"
 DEFAULT_MODEL_PATH = Path("/hy-tmp/models")
+MODEL_CATALOG = {
+    MODEL_ID: "17.5 GB",
+    "Qwen/Qwen3-VL-4B-Instruct": "8.9 GB",
+}
 DEFAULT_PROMPT = (
     "Label this image with concise English visual tags. Describe visible subjects, "
     "objects, clothing, actions, setting, viewpoint, composition, lighting, colors, "
@@ -18,18 +22,25 @@ class IncompleteModel(RuntimeError):
     pass
 
 
-def download_model(folder):
+def catalog_path(root, model_id):
+    return root if model_id == MODEL_ID else root / model_id.split("/")[-1]
+
+
+def download_model(folder, model_id=MODEL_ID):
     from huggingface_hub import snapshot_download
 
     try:
         snapshot_download(
-            repo_id=MODEL_ID, local_dir=folder,
+            repo_id=model_id, local_dir=folder,
             allow_patterns=[
                 "config.json", "generation_config.json", "tokenizer.json",
-                "tokenizer_config.json", "chat_template.jinja",
-                "model.safetensors.index.json", "model-*.safetensors",
+                "tokenizer_config.json", "chat_template.jinja", "chat_template.json",
+                "preprocessor_config.json", "video_preprocessor_config.json", "vocab.json", "merges.txt",
+                "model.safetensors", "model.safetensors.index.json", "model-*.safetensors",
             ],
+            ignore_patterns=["*/*"],
         )
+        check_model(folder)
     except Exception as error:
         raise RuntimeError(f"模型下载失败。可重试下载或用 /model 指定本地模型目录。{error}") from error
 
@@ -39,8 +50,7 @@ def check_model(folder):
         config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise IncompleteModel(
-            f"目录缺少 config.json：{folder}。请用 --model-path 指定本地模型目录，"
-            f"或按 README 下载 {MODEL_ID}。"
+            f"目录缺少 config.json：{folder}。请用 /model 或 --model-path 指定本地模型目录。"
         ) from error
     except (OSError, ValueError) as error:
         raise ValueError(f"模型目录的 config.json 无法读取：{folder}") from error
@@ -74,7 +84,13 @@ def load_processor(folder):
 
     tokenizer = AutoTokenizer.from_pretrained(folder, local_files_only=True)
     template = folder / "chat_template.jinja"
-    chat_template = template.read_text(encoding="utf-8") if template.is_file() else tokenizer.chat_template
+    json_template = folder / "chat_template.json"
+    if template.is_file():
+        chat_template = template.read_text(encoding="utf-8")
+    elif json_template.is_file():
+        chat_template = json.loads(json_template.read_text(encoding="utf-8"))["chat_template"]
+    else:
+        chat_template = tokenizer.chat_template
     if not chat_template:
         raise ValueError(f"模型缺少对话模板：{folder}")
     # The default checkpoint ships no preprocessor_config.json. Its base model uses

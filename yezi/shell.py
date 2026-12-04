@@ -16,11 +16,11 @@ from rich.text import Text
 
 from .brand import LEAF_GREEN, LEAF_GREEN_256, LEAF_LOGOS
 from .images import FORMATS
-from .model import MODEL_ID
+from .model import DEFAULT_MODEL_PATH, MODEL_CATALOG, MODEL_ID, catalog_path, download_model
 
 
 COMMANDS = {
-    "model": "本地模型目录",
+    "model": "选择模型或指定本地目录",
     "prompt": "自定义提示词",
     "output": "标签输出目录",
     "preview": "两张图试跑",
@@ -170,12 +170,14 @@ def select_option(title, options, *, current=None):
 
 
 class Shell:
-    def __init__(self, console, model_path, run_job):
+    def __init__(self, console, model_path, run_job, model_root):
         self.console = console
         self.default_model = model_path
+        self.model_root = model_root
+        self.model_paths = {}
         self.run_job = run_job
         self.options = {
-            "model_path": None, "output": None, "prompt": None, "prompt_file": None,
+            "model_path": None, "model_id": None, "output": None, "prompt": None, "prompt_file": None,
             "format": "txt", "preview": True, "zip": True,
         }
         self.completer = ShellCompleter()
@@ -206,7 +208,7 @@ class Shell:
                 return 0
             except KeyboardInterrupt:
                 self.console.print(Text("已取消 · 输入 /exit 退出", style="dim"))
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, RuntimeError) as error:
                 self.console.print(Text(str(error), style="red"))
 
     def dispatch(self, text):
@@ -230,6 +232,8 @@ class Shell:
                 self.run_job(Namespace(action="resume", output=path_value(folder), no_preview=False, zip=None))
         elif name in VALUES:
             self.set_value(name, argument)
+        elif name == "model" and not argument:
+            self.select_model()
         elif name in {"model", "output", "prompt", "prompt-file"}:
             self.set_input(name, argument)
         else:
@@ -265,6 +269,41 @@ class Shell:
         self.options[name] = SWITCHES[value]
         self.console.print(f"{COMMANDS[name]} · {'开启' if self.options[name] else '关闭'}")
 
+    def select_model(self):
+        choices = [(model_id, f"{model_id} · {size}") for model_id, size in MODEL_CATALOG.items()]
+        choices.append(("local", "指定其他本地模型目录"))
+        model_id = select_option(
+            "模型列表", choices, current=self.options["model_path"] or self.default_model,
+        )
+        if model_id is None:
+            return
+        if model_id == "local":
+            folder = self.choose_path("本地模型目录", default=str(self.options["model_path"] or self.default_model))
+            if folder:
+                self.set_input("model", folder)
+            return
+
+        folder = self.model_paths.get(model_id, catalog_path(self.model_root, model_id))
+        action = select_option(
+            model_id, [("use", "使用此模型"), ("path", "设置本地目录"), ("download", "自动下载")],
+            current=folder,
+        )
+        if action is None:
+            return
+        if action == "path":
+            value = self.choose_path("本地模型目录", default=str(folder))
+            if not value:
+                return
+            folder = path_value(value)
+        elif action == "download":
+            folder = catalog_path(self.model_root, model_id)
+            self.console.print(Text(f"正在下载 {model_id}（约 {MODEL_CATALOG[model_id]}）到 {folder}"))
+            download_model(folder, model_id)
+
+        self.model_paths[model_id] = folder
+        self.options.update(model_id=model_id, model_path=folder)
+        self.console.print(Text(f"当前模型 · {model_id} · {folder}"))
+
     def set_input(self, name, argument):
         if name in {"model", "output"}:
             key = "model_path" if name == "model" else name
@@ -284,6 +323,8 @@ class Shell:
                 else:
                     argument = selected
             self.options[key] = None if argument == "default" else path_value(argument)
+            if name == "model":
+                self.options["model_id"] = None
             self.console.print(Text(f"{COMMANDS[name]} · {self.options[key] or fallback}"))
             return
         if not argument:
@@ -323,7 +364,8 @@ class Shell:
         table.add_column(style="#94d88b")
         table.add_column()
         table.add_row("模型目录", Text(str(options["model_path"] or self.default_model)))
-        table.add_row("默认模型", Text(MODEL_ID))
+        model_id = options["model_id"] or ("本地模型" if options["model_path"] else MODEL_ID)
+        table.add_row("模型", Text(model_id))
         table.add_row("提示词", Text(str(prompt_mode)))
         table.add_row("输出目录", Text(str(options["output"] or "图片目录下的 tags/")))
         table.add_row("标签格式", options["format"].upper())
@@ -354,5 +396,5 @@ class Shell:
         self.run_job(args)
 
 
-def run_shell(console, model_path, run_job):
-    return Shell(console, model_path, run_job).run()
+def run_shell(console, model_path, run_job, *, model_root=DEFAULT_MODEL_PATH):
+    return Shell(console, model_path, run_job, model_root).run()

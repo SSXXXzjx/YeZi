@@ -16,7 +16,9 @@ from tqdm import tqdm
 from .archive import package_dataset
 from .images import FORMATS, label_bytes, write_image
 from .job import open_job
-from .model import DEFAULT_MODEL_PATH, DEFAULT_PROMPT, MODEL_ID, LocalTagger, download_model
+from .model import (
+    DEFAULT_MODEL_PATH, DEFAULT_PROMPT, MODEL_CATALOG, MODEL_ID, LocalTagger, catalog_path, download_model,
+)
 from .shell import run_shell, select_option
 
 
@@ -71,6 +73,13 @@ def model_default():
     return Path(configured_model_path() or DEFAULT_MODEL_PATH).expanduser()
 
 
+def catalog_model_at(folder):
+    return next(
+        (model_id for model_id in MODEL_CATALOG if catalog_path(DEFAULT_MODEL_PATH, model_id).resolve() == folder),
+        None,
+    )
+
+
 def resolve_job(args):
     if args.action == "resume":
         return args.output.expanduser().resolve(), None
@@ -87,10 +96,11 @@ def resolve_job(args):
             instruction = args.prompt_file.expanduser().read_text(encoding="utf-8-sig")
         if instruction is not None and not instruction.strip():
             raise ValueError("自定义提示词不能为空")
+        folder = (args.model_path or model_default()).expanduser().resolve()
+        model_id = getattr(args, "model_id", None) or catalog_model_at(folder)
         settings.update(
             format=args.format, preview=args.preview, zip=args.zip, prompt=instruction if instruction is not None else DEFAULT_PROMPT,
-            model_path=str((args.model_path or model_default()).expanduser().resolve()),
-            offer_model_download=args.model_path is None and not configured_model_path(),
+            model_path=str(folder), model_id=model_id, offer_model_download=model_id is not None,
         )
     elif args.action == "rename":
         if not re.fullmatch(r"[^\\/:*?\"<>|\x00-\x1f]{1,60}", args.prefix) or not args.prefix.strip():
@@ -130,14 +140,14 @@ class ModelDownloadDeclined(Exception):
     pass
 
 
-def offer_model_download(folder, console):
+def offer_model_download(folder, console, model_id):
     if not interactive():
-        raise RuntimeError(f"默认模型缺失或不完整：{folder}。请在交互终端确认下载，或用 --model-path 指定本地模型。")
+        raise RuntimeError(f"模型缺失或不完整：{folder}。请在交互终端确认下载，或用 --model-path 指定本地模型。")
     with tqdm.external_write_mode(file=console.file):
-        console.print(Text(f"默认模型缺失或不完整。将下载 {MODEL_ID}（约 17.5 GB）到 {folder}。"))
-        if not select_option("自动下载默认模型？", [(True, "开始下载")]):
+        console.print(Text(f"模型缺失或不完整。将下载 {model_id}（约 {MODEL_CATALOG[model_id]}）到 {folder}。"))
+        if not select_option("自动下载模型？", [(True, "开始下载")]):
             raise ModelDownloadDeclined
-        download_model(folder)
+        download_model(folder, model_id)
 
 
 def process(job, skip_preview, console):
@@ -148,8 +158,10 @@ def process(job, skip_preview, console):
     tagger = None
     if action == "tag":
         folder = Path(job.settings["model_path"])
-        allow_download = job.settings.get("offer_model_download", folder == DEFAULT_MODEL_PATH.resolve())
-        callback = (lambda target: offer_model_download(target, console)) if allow_download else None
+        model_id = job.settings.get("model_id") or catalog_model_at(folder)
+        if model_id is None and job.settings.get("offer_model_download"):
+            model_id = MODEL_ID
+        callback = (lambda target: offer_model_download(target, console, model_id)) if model_id else None
         tagger = LocalTagger(folder, download_missing=callback)
     if not job.approved:
         if skip_preview:
@@ -234,4 +246,4 @@ def main(argv=None, *, console=None):
         root.print_help()
         return 0
 
-    return run_shell(console, model_default(), lambda command: run_job(command, console))
+    return run_shell(console, model_default(), lambda command: run_job(command, console), model_root=DEFAULT_MODEL_PATH)

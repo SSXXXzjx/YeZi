@@ -67,7 +67,7 @@ class Job:
         self.approved = bool(saved["approved"])
         if settings is None:
             return
-        changed = any(value != self.settings.get(key) for key, value in settings.items() if key not in {"preview", "zip", "offer_model_download"})
+        changed = any(value != self.settings.get(key) for key, value in settings.items() if key not in {"preview", "zip", "model_id", "offer_model_download"})
         if changed:
             started = self.db.execute("SELECT 1 FROM items WHERE digest IS NOT NULL LIMIT 1").fetchone()
             if started:
@@ -77,9 +77,9 @@ class Job:
             self.approve()
         if settings["action"] == "tag":
             self.set_zip(settings["zip"])
-            allowed = settings["offer_model_download"]
-            if self.settings.get("offer_model_download") != allowed:
-                self.settings["offer_model_download"] = allowed
+            download = {key: settings[key] for key in ("model_id", "offer_model_download")}
+            if any(self.settings.get(key) != value for key, value in download.items()):
+                self.settings.update(download)
                 self.save_settings()
 
     def save_settings(self):
