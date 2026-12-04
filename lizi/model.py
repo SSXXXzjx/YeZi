@@ -84,17 +84,26 @@ class LocalTagger:
             check_model(self.folder)
             import torch
             from transformers import Qwen3VLForConditionalGeneration
+            from transformers.utils import is_accelerate_available
 
             self.torch = torch
             self.processor = load_processor(self.folder)
             cuda = torch.cuda.is_available()
             dtype = torch.bfloat16 if not cuda or torch.cuda.is_bf16_supported() else torch.float16
-            self.model = Qwen3VLForConditionalGeneration.from_pretrained(
-                self.folder, dtype=dtype, device_map="auto" if cuda else "cpu",
+            # Transformers requires Accelerate for device_map, even for a single device.
+            auto_place = cuda and is_accelerate_available()
+            model = Qwen3VLForConditionalGeneration.from_pretrained(
+                self.folder, dtype=dtype, device_map="auto" if auto_place else None,
                 attn_implementation="sdpa", local_files_only=True, use_safetensors=True,
-            ).eval()
+            )
+            if cuda and not auto_place:
+                model.to("cuda")
+            self.model = model.eval()
         except ImportError as error:
-            raise RuntimeError(f"模型依赖加载失败。请按 README 安装项目依赖及匹配版本的 PyTorch 和 torchvision。{error}") from error
+            raise RuntimeError(
+                "模型依赖加载失败。请在已有 PyTorch 和匹配 torchvision 的 Python 环境中启动栗子。"
+                f"{error}"
+            ) from error
         except (OSError, ValueError, RuntimeError) as error:
             raise RuntimeError(f"模型加载失败。{error}") from error
 

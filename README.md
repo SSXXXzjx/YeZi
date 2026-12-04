@@ -4,29 +4,17 @@
 
 ## 安装和启动
 
-将 `LiZi` 项目目录复制到 Linux，使用 Python 3.11 或更新版本。
+将 `LiZi` 项目目录复制到 Linux。使用 Python 3.11 或更新版本。需要打标签时，先进入已经安装 PyTorch（2.4 或更新版本）和匹配 torchvision 的 Python 环境，再执行安装。
 
 ```bash
 cd LiZi
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m pip install --no-deps .
+python -m pip install .
 lizi
 ```
 
-运行打标签前，请按运行环境另行安装匹配版本的 PyTorch 和 torchvision。运行 8B 模型建议使用 NVIDIA GPU，并选择与显卡驱动匹配的 CUDA 版本。权重约 17 GB，推理还需要额外的显存或内存。CPU 也可加载，速度取决于硬件。 [PyTorch 安装说明](https://pytorch.org/get-started/locally/)
+安装依赖时会复用你当前环境提供的 PyTorch 和 torchvision，项目的安装依赖无需解析这两个包。这套安装方式也适用于已经带有 `torch 2.5.1+cu124` 的容器。单独安装依赖可用 `python -m pip install -r requirements.txt`。
 
-### 复用已有的 PyTorch 2.5.1 + CUDA 12.4
-
-在已安装 `torch 2.5.1+cu124` 和对应 torchvision 的 Python 3.11 环境中，直接执行下面的命令。版本约束会保留现有的 CUDA 版 Torch，并选择兼容的 Accelerate 和 Transformers。
-
-```bash
-python3.11 -m pip install -r requirements.txt \
-  'torch==2.5.1+cu124' 'accelerate==1.15.0' 'transformers==5.13.1'
-python3.11 -m pip install --no-deps .
-python3.11 -m lizi
-```
+打标签时，栗子优先使用本机 CUDA，CPU 也可运行。环境中已有 Accelerate 时，CUDA 推理可自动分配设备；否则整个模型放在当前 CUDA 设备上。默认 8B 模型权重约 17 GB，推理还需要额外的显存或内存。批量重命名和缩放可直接使用。
 
 ## 模型
 
