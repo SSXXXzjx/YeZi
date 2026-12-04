@@ -1,0 +1,120 @@
+import json
+from pathlib import Path
+
+from PIL import Image, ImageOps
+
+
+MODEL_ID = "DreamFast/Qwen3-VL-8B-Heretic-1.3.0"
+DEFAULT_MODEL_PATH = Path("/hy-tmp/models")
+DEFAULT_PROMPT = (
+    "Label this image with concise English visual tags. Describe visible subjects, "
+    "objects, clothing, actions, setting, viewpoint, composition, lighting, colors, "
+    "and style when relevant. Avoid guesses and duplicate tags. "
+    "Return only comma-separated tags."
+)
+
+
+def check_model(folder):
+    try:
+        config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(
+            f"目录缺少可读的 config.json：{folder}。请用 --model-path 指定本地模型目录，"
+            f"或按 README 下载 {MODEL_ID}。"
+        ) from error
+    if not isinstance(config, dict) or config.get("model_type") != "qwen3_vl":
+        raise ValueError("模型目录必须包含 Qwen3-VL 的 Transformers 格式权重")
+    names = {"tokenizer.json", "tokenizer_config.json"}
+    index = folder / "model.safetensors.index.json"
+    if index.is_file():
+        try:
+            shards = set(json.loads(index.read_text(encoding="utf-8"))["weight_map"].values())
+            if not shards or any(Path(name).name != name or not name.endswith(".safetensors") for name in shards):
+                raise ValueError("无效的权重文件名")
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"权重索引无效：{index}") from error
+        names.update(shards)
+    else:
+        names.add("model.safetensors")
+    missing = sorted(name for name in names if not (folder / name).is_file() or not (folder / name).stat().st_size)
+    if missing:
+        raise ValueError(f"模型文件缺失或为空：{', '.join(missing)}")
+
+
+def load_processor(folder):
+    from transformers import (
+        AutoImageProcessor,
+        AutoTokenizer,
+        Qwen2VLImageProcessor,
+        Qwen3VLProcessor,
+        Qwen3VLVideoProcessor,
+    )
+
+    tokenizer = AutoTokenizer.from_pretrained(folder, local_files_only=True)
+    template = folder / "chat_template.jinja"
+    chat_template = template.read_text(encoding="utf-8") if template.is_file() else tokenizer.chat_template
+    if not chat_template:
+        raise ValueError(f"模型缺少对话模板：{folder}")
+    # The default checkpoint ships no preprocessor_config.json. Its base model uses
+    # Qwen2VLImageProcessor with patch size 16, temporal patch size 2 and merge size 2.
+    pixel_budget = {"shortest_edge": 64 * 32**2, "longest_edge": 1280 * 32**2}
+    if (folder / "preprocessor_config.json").is_file():
+        image_processor = AutoImageProcessor.from_pretrained(folder, local_files_only=True)
+        image_processor.size = pixel_budget
+    else:
+        image_processor = Qwen2VLImageProcessor(
+            size=pixel_budget, patch_size=16, temporal_patch_size=2, merge_size=2,
+            image_mean=[0.5] * 3, image_std=[0.5] * 3,
+        )
+    return Qwen3VLProcessor(
+        image_processor=image_processor,
+        tokenizer=tokenizer,
+        video_processor=Qwen3VLVideoProcessor(),
+        chat_template=chat_template,
+    )
+
+
+class LocalTagger:
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.model = None
+
+    def load(self):
+        try:
+            check_model(self.folder)
+            import torch
+            from transformers import Qwen3VLForConditionalGeneration
+
+            self.torch = torch
+            self.processor = load_processor(self.folder)
+            cuda = torch.cuda.is_available()
+            dtype = torch.bfloat16 if not cuda or torch.cuda.is_bf16_supported() else torch.float16
+            self.model = Qwen3VLForConditionalGeneration.from_pretrained(
+                self.folder, dtype=dtype, device_map="auto" if cuda else "cpu",
+                attn_implementation="sdpa", local_files_only=True, use_safetensors=True,
+            ).eval()
+        except ImportError as error:
+            raise RuntimeError(f"模型依赖加载失败。请安装 python -m pip install -r requirements.txt。{error}") from error
+        except (OSError, ValueError, RuntimeError) as error:
+            raise RuntimeError(f"模型加载失败。{error}") from error
+
+    def generate(self, path, prompt):
+        with Image.open(path) as opened:
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+        if self.model is None:
+            self.load()
+        messages = [{"role": "user", "content": [
+            {"type": "image", "image": image},
+            {"type": "text", "text": prompt},
+        ]}]
+        inputs = self.processor.apply_chat_template(
+            messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt"
+        ).to(self.model.get_input_embeddings().weight.device)
+        inputs.pop("token_type_ids", None)
+        with self.torch.inference_mode():
+            output = self.model.generate(**inputs, do_sample=False, max_new_tokens=384)
+        tokens = output[:, inputs["input_ids"].shape[1]:]
+        tags = self.processor.batch_decode(tokens, skip_special_tokens=True)[0].strip()
+        if not tags:
+            raise ValueError("模型返回了空标签")
+        return tags
