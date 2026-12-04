@@ -17,6 +17,17 @@ lizi
 
 运行打标签前，请按运行环境另行安装匹配版本的 PyTorch 和 torchvision。运行 8B 模型建议使用 NVIDIA GPU，并选择与显卡驱动匹配的 CUDA 版本。权重约 17 GB，推理还需要额外的显存或内存。CPU 也可加载，速度取决于硬件。 [PyTorch 安装说明](https://pytorch.org/get-started/locally/)
 
+### 复用已有的 PyTorch 2.5.1 + CUDA 12.4
+
+在已安装 `torch 2.5.1+cu124` 和对应 torchvision 的 Python 3.11 环境中，直接执行下面的命令。版本约束会保留现有的 CUDA 版 Torch，并选择兼容的 Accelerate 和 Transformers。
+
+```bash
+python3.11 -m pip install -r requirements.txt \
+  'torch==2.5.1+cu124' 'accelerate==1.15.0' 'transformers==5.13.1'
+python3.11 -m pip install --no-deps .
+python3.11 -m lizi
+```
+
 ## 模型
 
 已有模型时，在菜单里先填本地模型目录，或用 `--model-path`。路径优先级为 `--model-path` → `LIZI_MODEL_PATH` → `/hy-tmp/models/`。标签在本地生成。
