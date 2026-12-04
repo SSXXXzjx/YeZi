@@ -1,7 +1,9 @@
 import json
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageOps
+from tqdm import tqdm
 
 
 MODEL_ID = "DreamFast/Qwen3-VL-8B-Heretic-1.3.0"
@@ -26,9 +28,28 @@ def catalog_path(root, model_id):
     return root if model_id == MODEL_ID else root / model_id.split("/")[-1]
 
 
-def download_model(folder, model_id=MODEL_ID):
+def download_model(folder, model_id=MODEL_ID, *, progress_file=None):
     from huggingface_hub import snapshot_download
 
+    if progress_file is None:
+        progress_file = sys.stderr
+
+    # The Hub supplies the actual byte counts and progress format. Bind its
+    # bars to the same output stream as the rest of the CLI.
+    class DownloadProgress(tqdm):
+        def __init__(self, *args, **kwargs):
+            kwargs.pop("name", None)
+            kwargs.update(file=progress_file, disable=False, dynamic_ncols=True)
+            if kwargs.get("unit") == "B" and kwargs.get("bar_format"):
+                if kwargs.get("desc") == "Downloading bytes":
+                    # Xet compression and cache hits make the transfer total unknown.
+                    kwargs["bar_format"] = "{desc}: {bar}| {n_fmt} [{elapsed}, {rate_fmt}]"
+                else:
+                    kwargs["bar_format"] = "{l_bar}{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}]"
+            super().__init__(*args, **kwargs)
+
+    tqdm.write("正在获取 Hugging Face 模型文件清单…", file=progress_file)
+    progress_file.flush()
     try:
         snapshot_download(
             repo_id=model_id, local_dir=folder,
@@ -39,6 +60,7 @@ def download_model(folder, model_id=MODEL_ID):
                 "model.safetensors", "model.safetensors.index.json", "model-*.safetensors",
             ],
             ignore_patterns=["*/*"],
+            tqdm_class=DownloadProgress,
         )
         check_model(folder)
     except Exception as error:

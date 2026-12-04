@@ -277,7 +277,7 @@ class CliTests(unittest.TestCase):
             tagger.ensure_model()
             return "red"
 
-        def install(path, model_id):
+        def install(path, model_id, *, progress_file):
             path.mkdir(parents=True, exist_ok=True)
             (path / "config.json").write_text('{"model_type":"qwen3_vl"}', encoding="utf-8")
             for name in ("model.safetensors", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja"):
@@ -306,7 +306,7 @@ class CliTests(unittest.TestCase):
         question.assert_called_once()
         from yezi.model import MODEL_ID
 
-        download.assert_called_once_with(folder, MODEL_ID)
+        download.assert_called_once_with(folder, MODEL_ID, progress_file=self.output)
         self.assertTrue((self.source / "tags" / "a.txt").is_file())
         (self.source / "tags" / "a.txt").unlink()
         status, question, download = self.use_model_files(folder, None)
@@ -346,7 +346,7 @@ class CliTests(unittest.TestCase):
             "yezi.shell.download_model",
         ) as download, patch.object(LocalTagger, "generate", autospec=True, side_effect=generate):
             self.assertEqual(main([], console=console), 0)
-        download.assert_called_once_with(downloaded, repo_id)
+        download.assert_called_once_with(downloaded, repo_id, progress_file=self.output)
         self.assertEqual(models, [downloaded] * 3)
 
     def test_missing_explicit_model_does_not_prompt_or_download(self):

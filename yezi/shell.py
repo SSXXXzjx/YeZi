@@ -298,7 +298,7 @@ class Shell:
         elif action == "download":
             folder = catalog_path(self.model_root, model_id)
             self.console.print(Text(f"正在下载 {model_id}（约 {MODEL_CATALOG[model_id]}）到 {folder}"))
-            download_model(folder, model_id)
+            download_model(folder, model_id, progress_file=self.console.file)
 
         self.model_paths[model_id] = folder
         self.options.update(model_id=model_id, model_path=folder)

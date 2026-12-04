@@ -147,7 +147,8 @@ def offer_model_download(folder, console, model_id):
         console.print(Text(f"模型缺失或不完整。将下载 {model_id}（约 {MODEL_CATALOG[model_id]}）到 {folder}。"))
         if not select_option("自动下载模型？", [(True, "开始下载")]):
             raise ModelDownloadDeclined
-        download_model(folder, model_id)
+    # The downloader updates tqdm from worker threads, outside the write lock.
+    download_model(folder, model_id, progress_file=console.file)
 
 
 def process(job, skip_preview, console):
