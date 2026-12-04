@@ -33,6 +33,25 @@ hf download DreamFast/Qwen3-VL-8B-Heretic-1.3.0 \
 
 `--model-path` 应指向含有 `config.json` 和权重分片的文件夹。可以使用其他 Qwen3-VL Transformers 格式的本地模型。栗子为默认仓库缺少的图像预处理配置提供内置参数。 [基础模型的图像预处理配置](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct/raw/main/preprocessor_config.json)
 
+## 交互式命令
+
+启动 `lizi` 后会显示常用命令。直接输入图片目录并按 Enter，按当前设置开始打标签。输入 `/` 或 `\` 查看补全候选，按 Tab 补全命令、选项或目录。路径可以包含空格。
+
+| 命令 | 用途 |
+| --- | --- |
+| `/model /hy-tmp/models/` | 指定本地模型目录 |
+| `/prompt 你的提示词` | 设置提示词，可用 `/prompt default` 恢复默认 |
+| `/prompt-file ~/prompt.txt` | 从 UTF-8 文件读取提示词 |
+| `/output ~/labels` | 指定输出目录，可用 `/output default` 恢复默认 |
+| `/format txt` | 切换 `txt`、`json` 或 `csv` |
+| `/preview off` | 关闭两张图试跑，输入 `/preview on` 开启 |
+| `/zip off` | 关闭自动打包，输入 `/zip on` 开启 |
+| `/tools` | 查看批量重命名和缩放，用 `/tools rename` 或 `/tools resize` 进入 |
+| `/resume ~/labels` | 从输出目录继续已保存的任务 |
+| `/settings`、`/help`、`/exit` | 查看设置、查看全部命令、退出 |
+
+交互设置作用于当前会话。已创建的任务会保存当时的设置，续跑时直接读取。
+
 ## 打标签
 
 ```bash
@@ -43,6 +62,7 @@ lizi tag ~/images --no-preview --prompt-file ./prompt.txt --format json -o ~/lab
 - 默认按文件名排序，取前两张试跑。确认后保存试跑结果，并处理其余图片。只有一张图时就试跑一张。用 `--no-preview` 可以直接跑全量，也适用于脚本、后台和重定向输出。
 - 默认提示词生成逗号分隔的英文视觉标签。`--prompt` 或 `--prompt-file` 会覆盖整段提示词。JSON 和 CSV 会按逗号或换行拆分标签。
 - 默认写入图片目录下的 `tags/`，每张图一个 UTF-8 TXT 文件。可以用 `--format json` 或 `--format csv` 切换格式，用 `-o` 指定输出目录。
+- 打标签全部成功后，默认在输出目录生成 `dataset.zip`。包内的 `images/` 和 `labels/` 按文件主名配对，输出目录中的散装标签继续可用。用 `--no-zip` 关闭打包。也可用 `lizi resume 输出目录 --zip` 为已有任务补打包。
 - 读取图片目录的当前一层，支持 JPG、JPEG、PNG、WebP、BMP 和 TIFF。
 
 ## 批量重命名、缩放和续跑

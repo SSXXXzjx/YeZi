@@ -4,6 +4,7 @@ import unittest
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from PIL import Image
 from rich.console import Console
@@ -126,6 +127,107 @@ class CliTests(unittest.TestCase):
         self.assertEqual((destination / "b.csv").read_text().splitlines(), ["tag", "red", "bright"])
         self.assertIn("0/3", self.output.getvalue())
         self.assertIn("3/3", self.output.getvalue())
+
+
+    def test_complete_tag_job_packages_pairable_images_and_labels_by_default(self):
+        self.assertEqual(self.run_cli("tag", self.source, "--no-preview", generate=["cat", "dog", "bird"]), 0)
+        target = self.source / "tags" / "dataset.zip"
+        with ZipFile(target) as archive:
+            self.assertEqual(set(archive.namelist()), {
+                "images/a.jpg", "labels/a.txt", "images/a.png.png", "labels/a.png.txt",
+                "images/b.png", "labels/b.txt",
+            })
+            self.assertEqual(archive.read("images/a.png.png"), (self.source / "a.png").read_bytes())
+            self.assertEqual(archive.read("labels/a.png.txt"), b"dog\n")
+        self.assertEqual(self.run_cli("resume", self.source / "tags", generate=AssertionError("repeated inference")), 0)
+
+    def test_no_zip_option_is_saved_for_resume(self):
+        self.assertEqual(self.run_cli(
+            "tag", self.source, "--no-zip", "--no-preview", generate=["cat", KeyboardInterrupt()],
+        ), 130)
+        self.assertEqual(self.run_cli("resume", self.source / "tags", generate=["dog", "bird"]), 0)
+        target = self.source / "tags" / "dataset.zip"
+        self.assertFalse(target.exists())
+        self.assertEqual(self.run_cli("resume", self.source / "tags", "--zip"), 0)
+        self.assertTrue(target.is_file())
+
+    def test_incomplete_job_does_not_package_and_does_not_overwrite_other_zip(self):
+        self.assertEqual(self.run_cli(
+            "tag", self.source, "--no-preview", generate=["one", ValueError("bad image"), "three"],
+        ), 1)
+        target = self.source / "tags" / "dataset.zip"
+        self.assertFalse(target.exists())
+        target.write_bytes(b"existing")
+        self.assertEqual(self.run_cli("resume", self.source / "tags", generate=["fixed"]), 1)
+        self.assertEqual(target.read_bytes(), b"existing")
+
+    def test_interactive_commands_update_settings_and_default_input_tags(self):
+        from lizi.cli import main
+        from lizi.model import LocalTagger
+
+        output = self.source.parent / "标签目录 with spaces"
+        model = self.source.parent / "模型目录"
+        inputs = [
+            f"\\model {model}", f"/output {output}", "/prompt describe the image",
+            "/format json", "/preview off", "/zip off", str(self.source), "/exit",
+        ]
+        seen = []
+
+        def generate(tagger, image, instruction):
+            seen.append((tagger.folder, image.parent, instruction))
+            return "red, bright"
+
+        console = Console(file=self.output, color_system=None, width=100)
+        with patch("lizi.shell.prompt", side_effect=inputs), patch("lizi.cli.interactive", return_value=True), patch.object(
+            LocalTagger, "generate", autospec=True, side_effect=generate,
+        ):
+            self.assertEqual(main([], console=console), 0)
+        self.assertEqual(seen, [(model, self.source, "describe the image")] * 3)
+        self.assertEqual(json.loads((output / "b.json").read_text()), {"tags": ["red", "bright"]})
+        self.assertFalse((output / "dataset.zip").exists())
+        for text in ("栗子", "/model", "/tools", "/zip", "/help"):
+            self.assertIn(text, self.output.getvalue())
+
+    def test_slash_and_backslash_complete_commands_and_tool_operations(self):
+        from prompt_toolkit.completion import CompleteEvent
+        from prompt_toolkit.document import Document
+
+        from lizi.shell import ShellCompleter
+
+        def choices(text):
+            return {item.text for item in ShellCompleter().get_completions(Document(text), CompleteEvent())}
+
+        self.assertIn("/model ", choices("/mo"))
+        self.assertIn("\\model ", choices("\\mo"))
+        self.assertEqual(choices("/tools re"), {"rename ", "resize "})
+        self.assertEqual(choices("\\zip o"), {"on", "off"})
+
+
+    def test_interrupted_zip_retries_without_rerunning_inference(self):
+        output = self.source / "tags"
+        with patch("lizi.archive.ZipFile.write", side_effect=KeyboardInterrupt):
+            self.assertEqual(self.run_cli(
+                "tag", self.source, "--no-preview", generate=["cat", "dog", "bird"],
+            ), 130)
+        self.assertFalse((output / "dataset.zip").exists())
+        self.assertEqual(self.run_cli("resume", output, generate=AssertionError("repeated inference")), 0)
+        with ZipFile(output / "dataset.zip") as archive:
+            self.assertEqual(archive.read("labels/a.txt"), b"cat\n")
+            self.assertIsNone(archive.testzip())
+
+    def test_interactive_tools_use_existing_batch_operations(self):
+        from lizi.cli import main
+
+        inputs = ["/tools", f"\\tools rename {self.source}", "", "sample",
+                  f"/tools resize {self.source}", "", "30", "/exit"]
+        console = Console(file=self.output, color_system=None, width=100)
+        with patch("lizi.shell.prompt", side_effect=inputs), patch("lizi.cli.interactive", return_value=True):
+            self.assertEqual(main([], console=console), 0)
+        self.assertTrue((self.source / "renamed" / "sample_000001.jpg").is_file())
+        with Image.open(self.source / "resized" / "a.png") as result:
+            self.assertEqual(result.size, (30, 20))
+        self.assertIn("/tools rename", self.output.getvalue())
+        self.assertIn("/tools resize", self.output.getvalue())
 
 
     def test_existing_output_is_not_overwritten(self):

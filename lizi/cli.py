@@ -9,15 +9,15 @@ from pathlib import Path
 from filelock import Timeout
 from PIL import Image
 from prompt_toolkit import prompt
-from prompt_toolkit.completion import PathCompleter
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 from tqdm import tqdm
 
+from .archive import package_dataset
 from .images import FORMATS, label_bytes, write_image
 from .job import open_job
-from .model import DEFAULT_MODEL_PATH, DEFAULT_PROMPT, MODEL_ID, LocalTagger
+from .model import DEFAULT_MODEL_PATH, DEFAULT_PROMPT, LocalTagger
 
 
 ACTIONS = {"tag": ("打标签", "tags"), "rename": ("重命名", "renamed"), "resize": ("缩放", "resized")}
@@ -40,6 +40,7 @@ def parser():
             trial.add_argument("--preview", dest="preview", action="store_true", help="先试跑两张并等待确认，默认开启")
             trial.add_argument("--no-preview", dest="preview", action="store_false", help="直接处理全部图片")
             command.set_defaults(preview=True)
+            zip_option(command, default=True)
         elif name == "rename":
             command.add_argument("--prefix", default="image", help="文件名前缀，默认 image")
         else:
@@ -47,64 +48,28 @@ def parser():
     resume = commands.add_parser("resume", help="从输出目录恢复任务")
     resume.add_argument("output", type=Path, metavar="输出目录")
     resume.add_argument("--no-preview", action="store_true", help="跳过尚未确认的试跑")
+    zip_option(resume, default=None)
     return root
+
+
+def zip_option(command, *, default):
+    command.add_argument(
+        "--zip", action=argparse.BooleanOptionalAction, default=default,
+        help="将打标签结果打包为 dataset.zip，可用 --no-zip 关闭",
+    )
 
 
 def interactive():
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def ask(label, *, default="", path=False):
-    completer = PathCompleter(only_directories=True, expanduser=True) if path else None
-    return prompt(label + "  ", default=default, completer=completer).strip()
-
-
 def model_default():
     return Path(os.environ.get("LIZI_MODEL_PATH") or DEFAULT_MODEL_PATH).expanduser()
 
 
-def menu(root, console):
-    console.print(Panel("1 打标签   2 批量重命名   3 批量缩放   4 继续任务   0 退出",
-                        title="栗子", border_style="yellow"))
-    choice = ask("选择操作", default="1")
-    if choice == "0":
-        return None
-    if choice == "4":
-        return root.parse_args(["resume", ask("输出目录", path=True)])
-    action = {"1": "tag", "2": "rename", "3": "resize"}.get(choice)
-    if not action:
-        raise ValueError("请选择 0 到 4")
-    arguments = [action]
-    if action == "tag":
-        console.print(MODEL_ID, style="dim")
-        model = ask("本地模型目录（Tab 补全）", default=str(model_default()), path=True)
-        if model:
-            arguments.extend(("--model-path", model))
-    source = ask("图片目录（Tab 补全）", path=True)
-    if not source:
-        raise ValueError("请输入图片目录")
-    arguments.append(source)
-    output = ask(f"输出目录（留空使用 {ACTIONS[action][1]}/）", path=True)
-    if output:
-        arguments.extend(("--output", output))
-    if action == "tag":
-        output_format = ask("标签格式（txt / json / csv）", default="txt")
-        arguments.extend(("--format", output_format))
-        instruction = ask("自定义提示词（留空使用默认）")
-        if instruction:
-            arguments.extend(("--prompt", instruction))
-        if not confirm("先试跑两张？[Y/n]", default=True):
-            arguments.append("--no-preview")
-    elif action == "rename":
-        arguments.extend(("--prefix", ask("文件名前缀", default="image")))
-    else:
-        arguments.extend(("--long-edge", ask("长边像素", default="1024")))
-    return root.parse_args(arguments)
-
-
 def confirm(label, default=False):
     while True:
-        answer = ask(label).lower()
+        answer = prompt(label + "  ").strip().lower()
         if not answer:
             return default
         if answer in {"y", "yes", "是"}:
@@ -130,7 +95,7 @@ def resolve_job(args):
         if instruction is not None and not instruction.strip():
             raise ValueError("自定义提示词不能为空")
         settings.update(
-            format=args.format, preview=args.preview, prompt=instruction if instruction is not None else DEFAULT_PROMPT,
+            format=args.format, preview=args.preview, zip=args.zip, prompt=instruction if instruction is not None else DEFAULT_PROMPT,
             model_path=str((args.model_path or model_default()).expanduser().resolve()),
         )
     elif args.action == "rename":
@@ -205,28 +170,27 @@ def process(job, skip_preview, console):
     console.print(Text(f"完成 {len(items) - failures}/{len(items)} 张  ·  {job.output}", style="green"))
     if failures:
         console.print(Text(f"处理失败 {failures} 张。检查后继续：{resume_command(job.output)}", style="yellow"))
-    return int(bool(failures))
+        return 1
+    if action == "tag" and job.settings.get("zip", True):
+        try:
+            target = package_dataset(job, items, lambda: progress(len(items), "打包 ZIP", console))
+        except (OSError, ValueError, RuntimeError) as error:
+            raise RuntimeError(f"ZIP 打包失败：{error}\n继续：{resume_command(job.output)}") from error
+        console.print(Text(f"ZIP 数据集  ·  {target}", style="green"))
+    return 0
 
 
 def resume_command(output):
     return f"lizi resume {shlex.quote(str(output))}"
 
 
-def main(argv=None, *, console=None):
-    console = console or Console(stderr=True, markup=False, highlight=False)
-    root = parser()
-    args = root.parse_args(argv)
+def run_job(args, console):
     output = None
     try:
-        if args.action is None:
-            if not interactive():
-                root.print_help()
-                return 0
-            args = menu(root, console)
-            if args is None:
-                return 0
         output, settings = resolve_job(args)
         with open_job(output, settings) as job:
+            if settings is None and args.zip is not None:
+                job.set_zip(args.zip)
             return process(job, getattr(args, "no_preview", False), console)
     except (KeyboardInterrupt, EOFError):
         console.print("任务已中断。", style="yellow")
@@ -239,3 +203,18 @@ def main(argv=None, *, console=None):
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
         console.print(Text(str(error), style="red"))
         return 1
+
+
+def main(argv=None, *, console=None):
+    console = console or Console(stderr=True, markup=False, highlight=False)
+    root = parser()
+    args = root.parse_args(argv)
+    if args.action is not None:
+        return run_job(args, console)
+    if not interactive():
+        root.print_help()
+        return 0
+
+    from .shell import run_shell
+
+    return run_shell(console, model_default(), lambda command: run_job(command, console))

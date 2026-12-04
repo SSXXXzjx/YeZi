@@ -4,6 +4,7 @@ import os
 import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from filelock import FileLock
 
@@ -60,7 +61,7 @@ class Job:
         self.approved = bool(saved["approved"])
         if settings is None:
             return
-        changed = any(value != self.settings.get(key) for key, value in settings.items() if key != "preview")
+        changed = any(value != self.settings.get(key) for key, value in settings.items() if key not in {"preview", "zip"})
         if changed:
             started = self.db.execute("SELECT 1 FROM items WHERE digest IS NOT NULL LIMIT 1").fetchone()
             if started:
@@ -68,6 +69,25 @@ class Job:
             self.create(settings)
         elif not self.approved and not settings["preview"]:
             self.approve()
+        if settings["action"] == "tag":
+            self.set_zip(settings["zip"])
+
+    def save_settings(self):
+        with self.db:
+            self.db.execute("UPDATE job SET settings = ?", (json.dumps(self.settings),))
+
+    def set_zip(self, enabled):
+        if self.settings["action"] != "tag":
+            raise ValueError("ZIP 设置只适用于打标签任务")
+        if enabled != self.settings.get("zip", True):
+            self.settings["zip"] = enabled
+            self.save_settings()
+
+    def archive_id(self):
+        if "archive_id" not in self.settings:
+            self.settings["archive_id"] = uuid4().hex
+            self.save_settings()
+        return self.settings["archive_id"]
 
     def create(self, settings):
         source = Path(settings["source"])
