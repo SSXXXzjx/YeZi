@@ -10,6 +10,7 @@ from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import FormattedTextControl, Layout, Window
 from prompt_toolkit.styles import Style
+from rich.align import Align
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -104,12 +105,16 @@ def show_banner(console):
             console.print(Text(logo, style=color, no_wrap=True))
             console.print()
             break
-    console.print(Text.assemble(
+    intro = Text.assemble(
         ("叶子", "bold green"),
         ("  本地图片标注", "dim"),
-    ))
-    console.print(Text(f"Python {python_version()}", style="dim"))
-    console.print(Text("输入图片目录或 /run 开始打标签，输入 /help 查看命令。", style="dim"))
+        (f"\nPython {python_version()}", "dim"),
+        ("\n\n输入图片目录或 /run 开始打标签", ""),
+        ("\n输入 /help 查看命令", "dim"),
+        justify="center",
+    )
+    panel = Panel(intro, width=min(48, console.width), border_style=color)
+    console.print(Align.center(panel, pad=False))
 
 
 def path_value(value):
@@ -181,6 +186,8 @@ class Shell:
         return self.ask(label, default=default, completer=completer)
 
     def run(self):
+        if self.console.is_terminal and not self.console.is_dumb_terminal:
+            self.console.clear()
         show_banner(self.console)
         while True:
             try:

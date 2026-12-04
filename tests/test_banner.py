@@ -1,10 +1,12 @@
 import re
 import unittest
 from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
 
 from rich.console import Console
 
-from yezi.shell import show_banner
+from yezi.shell import run_shell, show_banner
 
 
 class BannerTests(unittest.TestCase):
@@ -46,3 +48,33 @@ class BannerTests(unittest.TestCase):
                 self.assertIn(color, self.render(80, system, tty=True))
         self.assertNotIn("\x1b", self.render(80))
         self.assertIn("叶子", self.render(20))
+
+    def test_intro_panel_is_centered_at_different_widths(self):
+        for width in (80, 36):
+            with self.subTest(width=width):
+                lines = self.render(width).splitlines()
+                top = next(line for line in lines if "╭" in line)
+                left = top.index("╭")
+                right = top.index("╮")
+                self.assertLessEqual(abs(left - (width - right - 1)), 1)
+                for text in ("叶子", "本地图片标注", "Python", "/run", "/help"):
+                    line = next(line for line in lines if text in line)
+                    content = line.strip().strip("│")
+                    self.assertLessEqual(abs(len(content) - len(content.lstrip())
+                                             - (len(content) - len(content.rstrip()))), 1)
+
+    def test_interactive_startup_clears_first_on_supported_terminals(self):
+        for tty, term, clears in ((True, "xterm", True), (True, "dumb", False), (False, "xterm", False)):
+            with self.subTest(tty=tty, term=term):
+                stream = StringIO()
+                console = Console(
+                    file=stream, width=80, force_terminal=tty, legacy_windows=False,
+                    _environ={"TERM": term}, color_system=None,
+                )
+                with patch("yezi.shell.prompt", return_value="/exit"):
+                    run_shell(console, Path("/hy-tmp/models"), lambda _: None)
+                output = stream.getvalue()
+                if clears:
+                    self.assertTrue(output.startswith("\x1b[2J"), repr(output[:60]))
+                else:
+                    self.assertNotIn("\x1b", output)
