@@ -56,7 +56,7 @@ class HubTests(unittest.TestCase):
         self.assertFalse(module.HfApi.call_args.kwargs["token"])
 
     def test_keyboard(self):
-        for keys, expected in (("\r", self.files[:1]), ("\x1b[B \r", self.files[:2]),
+        for keys, expected in ((" \r", self.files[:1]), (" \x1b[B \r", self.files[:2]),
                                ("a\r", self.files), ("AA \r", self.files[:1]), ("\x1b", None)):
             with self.subTest(keys=keys), create_pipe_input() as stream, create_app_session(
                 input=stream, output=DummyOutput(),
@@ -64,14 +64,17 @@ class HubTests(unittest.TestCase):
                 stream.send_text(keys)
                 self.assertEqual(hub.choose_files(self.repo, self.files, PROMPT_STYLE), expected)
 
-    def test_qwen_pair_and_explicit_file(self):
+    def test_files_start_unchecked_and_links_only_move_cursor(self):
         pair = [hub.File(name, 64) for name in hub.QWEN_WEIGHTS]
         vision = hub.File("mmproj-Qwen4-35B-A3B-BF16.gguf", 32)
-        for focus, expected in (("", pair), (vision.name, [vision])):
-            with create_pipe_input() as stream, create_app_session(input=stream, output=DummyOutput()):
-                stream.send_text("\r")
-                repo = hub.Repository(hub.QWEN_REPO, focus=focus)
-                self.assertEqual(hub.choose_files(repo, [vision, *pair], PROMPT_STYLE), expected)
+        for name in (hub.QWEN_REPO, hub.MUSE_REPO, "author/weights"):
+            for focus, expected in (("", pair[:1]), (vision.name, [vision])):
+                with self.subTest(name=name, focus=focus), create_pipe_input() as stream, create_app_session(
+                    input=stream, output=DummyOutput(),
+                ):
+                    stream.send_text("\r \r")
+                    repo = hub.Repository(name, focus=focus)
+                    self.assertEqual(hub.choose_files(repo, [*pair, vision], PROMPT_STYLE), expected)
 
     def test_download_runs_exact_files_with_progress_and_no_token(self):
         def run(cmd, env):

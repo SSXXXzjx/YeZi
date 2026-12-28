@@ -130,13 +130,7 @@ def compact(name, width):
 
 def choose_files(repo, files, style):
     index = next((i for i, f in enumerate(files) if f.name == repo.focus), None)
-    checked = {index} if index is not None else set()
-    if repo.name == QWEN_REPO and not repo.focus:
-        checked = {i for i, file in enumerate(files) if file.name in QWEN_WEIGHTS}
-        if len(checked) == len(QWEN_WEIGHTS):
-            index = min(checked)
-        else:
-            checked.clear()
+    checked = set()
     cursor = index if index is not None else next(
         (i for i, f in enumerate(files) if f.name.startswith(repo.focus + "/")), 0,
     )

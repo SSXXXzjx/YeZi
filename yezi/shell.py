@@ -282,7 +282,7 @@ class Shell:
         if not link:
             link = select_option("选择模型仓库", [
                 (hub.MUSE_REPO, "Muse Glimmer 1.5 30B"),
-                (hub.QWEN_REPO, "Qwen4 35B A3B · 预选 AD-Q4_K_M 两片"),
+                (hub.QWEN_REPO, "Qwen4 35B A3B"),
                 ("custom", "输入其他仓库地址"),
             ], start_first=True)
             if link == "custom":
@@ -293,8 +293,7 @@ class Shell:
         self.console.print(Text(f"正在读取 {repo.name} · {hub.endpoint()} …", style="dim"))
         repo, files = hub.list_files(repo)
         if repo.name == hub.QWEN_REPO and not repo.focus:
-            self.console.print(Text("48 GB 显存建议 AD-Q4_K_M 两片，图文再选 mmproj-Qwen4-35B-A3B-BF16.gguf。"
-                                    "\n改用其他量化时，请先取消原两项。LoRA 为可选适配器。"))
+            self.console.print(Text("请用空格勾选同一量化的两片权重，图文模式另选一个 mmproj 文件。"))
         selected = hub.choose_files(repo, files, PROMPT_STYLE)
         if not selected:
             return
