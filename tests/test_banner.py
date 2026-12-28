@@ -1,8 +1,8 @@
-import re
 import unittest
 from io import StringIO
 from unittest.mock import patch
 
+from rich.cells import cell_len
 from rich.console import Console
 
 from yezi.brand import SLOGAN
@@ -18,23 +18,17 @@ class BannerTests(unittest.TestCase):
         ))
         return stream.getvalue()
 
-    def logo_of(self, output):
-        return output.split("\n\n", 1)[0].splitlines()
-
-    def test_banner_fits_and_keeps_three_veins_at_both_sizes(self):
-        sizes = []
-        for width in (80, 20):
-            with self.subTest(width=width):
-                output = self.render(width)
-                logo = self.logo_of(output)
-                self.assertLessEqual(len(logo), 10)
-                self.assertLessEqual(max(map(len, logo)), 26)
-                self.assertTrue(all(re.fullmatch(r"[ #*]+", row) for row in logo))
-                self.assertLess(max(map(len, logo)), width)
-                self.assertTrue(any(len(row.split()) >= 4 for row in logo))
-                self.assertTrue(any(len(row.split()) >= 2 for row in logo[-5:]))
-                sizes.append(max(map(len, logo)))
-        self.assertGreater(sizes[0], sizes[1])
+    def test_compact_kitten_and_narrow_terminal(self):
+        for width in (16, 19, 20, 80):
+            rows = self.render(width).splitlines()
+            self.assertEqual(len(rows), 7)
+            self.assertIn("🌱", rows[0])
+            self.assertIn("^ω^", rows[2])
+            for row in rows[:4]:
+                left = len(row) - len(row.lstrip())
+                right = cell_len(rows[4]) - cell_len(row)
+                self.assertLessEqual(abs(left - right), 1)
+        self.assertEqual(self.render(14).strip(), SLOGAN)
 
     def test_banner_color_and_redirection(self):
         for system, color in (
@@ -51,12 +45,11 @@ class BannerTests(unittest.TestCase):
         for width in (160, 80, 36, 26, 25, 20, 18, 16):
             with self.subTest(width=width):
                 output = self.render(width)
-                logo, _, panel = output.rpartition("\n\n")
-                top, line, bottom = panel.splitlines()
+                top, line, bottom = output.splitlines()[-3:]
                 self.assertTrue(top.startswith("╭"))
                 self.assertTrue(top.endswith("╮"))
                 self.assertEqual(len(top), len(bottom))
-                self.assertEqual(len(top), max(map(len, logo.splitlines()), default=width))
+                self.assertEqual(cell_len(top), min(width, 20))
                 content = line.strip("│")
                 self.assertEqual(content.strip(), SLOGAN)
                 self.assertLessEqual(abs(len(content.lstrip()) - len(content.rstrip())), 1)

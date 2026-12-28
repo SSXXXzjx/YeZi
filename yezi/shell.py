@@ -8,12 +8,13 @@ from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import FormattedTextControl, Layout, Window
 from prompt_toolkit.styles import Style
+from rich.cells import cell_len
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
 from . import dashboard, hub, llama, service, tunnel
-from .brand import LEAF_GREEN, LEAF_GREEN_256, LEAF_LOGOS, SLOGAN
+from .brand import KITTEN, LEAF_GREEN, LEAF_GREEN_256, SLOGAN
 
 
 COMMANDS = {
@@ -55,13 +56,13 @@ def show_commands(console, names):
 
 def show_banner(console):
     color = {"truecolor": LEAF_GREEN, "256": LEAF_GREEN_256}.get(console.color_system, "green")
-    panel_width = console.width
-    for width, logo in LEAF_LOGOS:
-        if width <= console.width:
-            panel_width = width
-            console.print(Text(logo, style=color, no_wrap=True))
-            console.print()
-            break
+    panel_width = min(20, console.width)
+    if panel_width < cell_len(SLOGAN) + 4:
+        console.print(Text(SLOGAN, style=color))
+        return
+    for row in KITTEN:
+        padding = " " * ((panel_width - cell_len(row)) // 2)
+        console.print(Text(padding + row, style=color, no_wrap=True))
     intro = Text(SLOGAN, justify="center")
     console.print(Panel(intro, width=panel_width, border_style=color))
 

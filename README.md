@@ -2,7 +2,7 @@
 
 在 Linux NVIDIA 实例上下载 GGUF、按显卡架构编译 llama.cpp、启动模型并查看每次请求的 token 用量。启动命令是 `yezi`。已有模型可直接使用，下载和启动分别确认。
 
-![叶子终端首页](docs/terminal.png)
+![叶子启动页，头顶小芽的小猫说「喵，你来啦！」](docs/terminal.png)
 
 ## 安装
 
