@@ -1,10 +1,13 @@
 """Browse public model repositories and download exactly the checked files."""
 
+import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -89,6 +92,26 @@ def endpoint():
     return url
 
 
+class RateLimited(Exception):
+    def __init__(self, seconds):
+        self.seconds = seconds
+        super().__init__(f"仓库 API 限流，请在 {seconds} 秒后重试。")
+
+
+def retry_seconds(error):
+    response = getattr(error, "response", None)
+    headers = {key.lower(): value for key, value in getattr(response, "headers", {}).items()}
+    for pattern, source in (
+        (r"^\s*(\d+)\s*$", headers.get("retry-after", "")),
+        (r"\bt\s*=\s*(\d+)", headers.get("ratelimit", "")),
+        (r"retry after\s+(\d+)\s*seconds?", str(error)),
+    ):
+        match = re.search(pattern, source, re.I)
+        if match:
+            return max(1, int(match[1]))
+    return 300
+
+
 def list_files(repo):
     try:
         from huggingface_hub import HfApi
@@ -101,12 +124,66 @@ def list_files(repo):
         info = api.model_info(repo.name, revision=None if repo.revision == "main" else repo.revision,
                               files_metadata=True, timeout=25)
     except Exception as error:
+        status = getattr(getattr(error, "response", None), "status_code", None)
+        if status == 429 or (status is None and "429 Too Many Requests" in str(error)):
+            raise RateLimited(retry_seconds(error)) from error
         raise RuntimeError(f"无法读取 {repo.name}，请检查网络、版本和公开访问权限。{error}") from error
     files = [File(safe_name(f.rfilename), f.size) for f in info.siblings or []]
     if not files:
         raise ValueError("此仓库没有可下载的文件")
     files.sort(key=lambda f: (f.kind == "文件", f.name.casefold()))
     return Repository(repo.name, info.sha or repo.revision, repo.focus), files
+
+
+def bundled_files(repo):
+    if repo.name not in DEFAULT_REPOS.values() or repo.revision != "main":
+        return None
+    catalog = Path(__file__).with_name("repositories.json")
+    if not catalog.is_file():
+        return None
+    entry = json.loads(catalog.read_text(encoding="utf-8"))[repo.name]
+    files = [File(safe_name(name), size) for name, size in entry["files"].items()]
+    if repo.focus and not any(file.name == repo.focus or file.name.startswith(repo.focus + "/") for file in files):
+        return None
+    files.sort(key=lambda file: (file.kind == "文件", file.name.casefold()))
+    return Repository(repo.name, entry["revision"], repo.focus), files
+
+
+class Catalog:
+    def __init__(self):
+        self.cache = {}
+        self.retry_at = {}
+
+    def browse(self, repo, console):
+        url = endpoint()
+        key = (url, repo.name, repo.revision)
+        now = time.monotonic()
+        self.cache = {key: entry for key, entry in self.cache.items() if entry[0] > now}
+        if key in self.cache:
+            _, revision, files = self.cache[key]
+            console.print(Text("已复用最近 5 分钟的文件清单。", style="dim"))
+            return Repository(repo.name, revision, repo.focus), files
+
+        for attempt in range(2):
+            remaining = math.ceil(self.retry_at.get(url, 0) - time.monotonic())
+            if remaining <= 0:
+                try:
+                    resolved, files = list_files(repo)
+                except RateLimited as error:
+                    remaining = error.seconds
+                    self.retry_at[url] = time.monotonic() + remaining
+                else:
+                    self.cache[key] = (time.monotonic() + 300, resolved.revision, files)
+                    return resolved, files
+            fallback = bundled_files(repo)
+            if fallback:
+                console.print(Text(f"API 限流，{remaining} 秒后可刷新。正在使用内置清单 "
+                                   f"{fallback[0].revision[:8]}，可能缺少新文件。", style="yellow"))
+                return fallback
+            if attempt or remaining > 300:
+                raise RuntimeError(f"{url} 的 API 仍在限流，请在 {remaining} 秒后重新输入 /hf。")
+            console.print(Text(f"API 限流，{remaining} 秒后自动重试一次。按 Ctrl+C 取消。", style="yellow"))
+            time.sleep(remaining)
 
 
 def total_size(files):

@@ -17,4 +17,4 @@ yezi = "yezi.cli:main"
 include = ["yezi", "yezi.*"]
 
 [tool.setuptools.package-data]
-yezi = ["*.txt"]
+yezi = ["*.txt", "repositories.json"]

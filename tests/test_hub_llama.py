@@ -55,6 +55,59 @@ class HubTests(unittest.TestCase):
         self.assertTrue(api.model_info.call_args.kwargs["files_metadata"])
         self.assertFalse(module.HfApi.call_args.kwargs["token"])
 
+    def test_rate_limited_defaults_use_bundled_files_and_share_cooldown(self):
+        api = Mock()
+        api.model_info.side_effect = RuntimeError("429 Too Many Requests: api\nRetry after 69 seconds")
+        module = SimpleNamespace(HfApi=Mock(return_value=api))
+        with patch.dict(sys.modules, {"huggingface_hub": module}), patch("yezi.hub.time.sleep") as sleep:
+            qwen, weights = self.shell.catalog.browse(hub.Repository(hub.QWEN_REPO), self.console)
+            muse, files = self.shell.catalog.browse(hub.Repository(hub.MUSE_REPO), self.console)
+            self.assertTrue(set(hub.QWEN_WEIGHTS) <= {file.name for file in weights})
+            self.assertIn("Muse-Glimmer-1.5-30B-Uncensored-Q8_0.gguf", [file.name for file in files])
+            self.assertRegex(qwen.revision, "^[a-f0-9]{40}$")
+            self.assertRegex(muse.revision, "^[a-f0-9]{40}$")
+            self.assertIn("内置清单", self.out.getvalue())
+            api.model_info.assert_called_once()
+            sleep.assert_not_called()
+
+    def test_custom_repo_waits_once_and_respects_server_headers(self):
+        error = RuntimeError("429 Too Many Requests")
+        error.response = SimpleNamespace(status_code=429, headers={"RateLimit": '"api";r=0;t=39'})
+        self.assertEqual(hub.retry_seconds(error), 39)
+        error.response.headers["Retry-After"] = "69"
+        self.assertEqual(hub.retry_seconds(error), 69)
+        api = Mock()
+        api.model_info.side_effect = error
+        module = SimpleNamespace(HfApi=Mock(return_value=api))
+        with patch.dict(sys.modules, {"huggingface_hub": module}), patch("yezi.hub.time.sleep") as sleep, \
+                patch("yezi.hub.time.monotonic", side_effect=[0, 0, 0, 69, 69]):
+            with self.assertRaisesRegex(RuntimeError, "仍在限流"):
+                self.shell.catalog.browse(self.repo, self.console)
+            sleep.assert_called_once_with(69)
+            self.assertEqual(api.model_info.call_count, 2)
+
+    def test_cache_respects_focus_version_source_and_expiry(self):
+        result = (hub.Repository(self.repo.name, "456"), self.files)
+        with patch.object(hub, "list_files", return_value=result) as read, \
+                patch("yezi.hub.time.monotonic", return_value=0) as clock:
+            browse = self.shell.catalog.browse
+            browse(self.repo, self.console)
+            another = hub.Repository(self.repo.name, self.repo.revision, "mmproj.gguf")
+            resolved, files = browse(another, self.console)
+            self.assertEqual(resolved, hub.Repository(self.repo.name, "456", another.focus))
+            self.assertEqual(files, self.files)
+            read.assert_called_once()
+            browse(hub.Repository(self.repo.name), self.console)
+            with patch.dict(os.environ, HF_ENDPOINT="https://huggingface.co"):
+                browse(self.repo, self.console)
+            clock.return_value = 301
+            browse(self.repo, self.console)
+            self.assertEqual(read.call_count, 4)
+
+    def test_no_fallback_to_unrelated_revision_or_missing_file(self):
+        self.assertIsNone(hub.bundled_files(hub.Repository(hub.MUSE_REPO, "v2")))
+        self.assertIsNone(hub.bundled_files(hub.Repository(hub.QWEN_REPO, focus="missing.gguf")))
+
     def test_keyboard(self):
         for keys, expected in ((" \r", self.files[:1]), (" \x1b[B \r", self.files[:2]),
                                ("a\r", self.files), ("AA \r", self.files[:1]), ("\x1b", None)):
@@ -106,15 +159,16 @@ class HubTests(unittest.TestCase):
         self.assertNotIn("下载完成", self.out.getvalue())
 
     def test_shell_link_and_destination(self):
+        homepage = hub.Repository(self.repo.name, self.repo.revision)
         for name, folder in (("weights", self.root / "weights"), ("", self.root), ("custom", self.root / "custom")):
             with patch("yezi.shell.prompt", side_effect=[str(self.root), name]) as prompt, \
                     patch("yezi.shell.select_option", return_value=True), \
-                    patch.object(hub, "list_files", return_value=(self.repo, self.files)), \
+                    patch.object(hub, "list_files", return_value=(homepage, self.files)), \
                     patch.object(hub, "choose_files", return_value=self.files[:2]), \
                     patch.object(hub, "download_files") as download:
                 self.shell.dispatch("https://huggingface.co/author/weights")
                 self.assertEqual(prompt.call_args.kwargs["default"], "weights")
-                download.assert_called_once_with(self.repo, self.files[:2], folder.resolve(), self.console)
+                download.assert_called_once_with(homepage, self.files[:2], folder.resolve(), self.console)
                 self.assertEqual(self.shell.download_dir, folder.resolve())
 
     def test_cancel(self):

@@ -124,6 +124,7 @@ class Shell:
     def __init__(self, console):
         self.console = console
         self.download_dir = None
+        self.catalog = hub.Catalog()
         self.completer = ShellCompleter()
 
     def ask(self, label, *, default="", completer=None):
@@ -291,7 +292,7 @@ class Shell:
                 return
         repo = hub.parse_repo(hub.DEFAULT_REPOS.get(link.lower(), link))
         self.console.print(Text(f"正在读取 {repo.name} · {hub.endpoint()} …", style="dim"))
-        repo, files = hub.list_files(repo)
+        repo, files = self.catalog.browse(repo, self.console)
         if repo.name == hub.QWEN_REPO and not repo.focus:
             self.console.print(Text("请用空格勾选同一量化的两片权重，图文模式另选一个 mmproj 文件。"))
         selected = hub.choose_files(repo, files, PROMPT_STYLE)
