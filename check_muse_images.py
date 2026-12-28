@@ -55,10 +55,12 @@ def main():
     print("模型接口 HTTP", status)
     if status != 200:
         return
-    model = next((m for m in doc.get("data", []) if m.get("id") == "muse-glimmer"), None)
+    model = next((item for item in doc.get("data", [])
+                  if "muse-glimmer" in str(item.get("id", "")).lower()), None)
     if not model:
-        print("未找到 muse-glimmer，请核对 /server 当前模型。")
+        print("未找到 Muse-Glimmer，请核对 /server 当前模型。")
         return
+    print("模型 ID", model["id"])
     modes = model.get("architecture", {}).get("input_modalities", [])
     print("输入类型", [m for m in ("text", "image", "video") if m in modes])
     if modes and "image" not in modes:
@@ -85,7 +87,7 @@ def main():
         content = [{"type": "image_url", "image_url": {"url": uri}},
                    {"type": "text", "text": "What color is the circle?"}]
         status, doc = request(key, "/v1/chat/completions", {
-            "model": "muse-glimmer", "messages": [{"role": "user", "content": content}],
+            "model": model["id"], "messages": [{"role": "user", "content": content}],
             "max_tokens": 2, "stream": False,
         })
         failed = "Failed to load image or audio file" in str(doc.get("error", doc.get("message", "")))

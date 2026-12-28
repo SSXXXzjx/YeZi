@@ -108,7 +108,7 @@ cat /hy-tmp/muse-api.key
     [ -s "$file" ] || { echo "文件缺失或为空 $file"; exit 1; }
   done
   grep -q '^[^#[:space:]]' "$KEY" || { echo "密钥文件无效"; exit 1; }
-  if pgrep -af '^([^ ]*/)?llama-server .*--alias muse-glimmer( |$)'; then
+  if pgrep -aif '^([^ ]*/)?llama-server .*--alias muse-glimmer(-[^ ]+[.]gguf)?( |$)'; then
     echo "已有同名服务，先检查状态，避免重复启动"
     exit 1
   fi
@@ -119,7 +119,7 @@ cat /hy-tmp/muse-api.key
     *) echo "KV 只能是 default 或 q8"; exit 1 ;;
   esac
   nohup "$BIN" -m "$MODEL" --mmproj "$VISION" \
-    --alias muse-glimmer --host 0.0.0.0 --port 8080 \
+    --alias "${MODEL##*/}" --host 0.0.0.0 --port 8080 \
     --api-key-file "$KEY" --jinja --fit on -c 1048576 -np 1 -fa on \
     --temp 1.0 --top-p 0.95 --top-k 64 --image-max-tokens 4096 \
     "${extra[@]}" </dev/null >>"$LOG" 2>&1 &
@@ -143,14 +143,14 @@ echo
 curl --noproxy '*' -sS http://127.0.0.1:8080/v1/models \
   -H "Authorization: Bearer $(cat /hy-tmp/muse-api.key)" | python3 -m json.tool
 
-应看到 id 为 muse-glimmer，meta.n_ctx 为 1048576。n_ctx_train 是训练窗口。
+应看到 id 为完整主模型文件名，meta.n_ctx 为 1048576。n_ctx_train 是训练窗口。
 窗口已分配不等于实际完成了一百万 token 的长文本推理。
 
-[云端 · 发送一条真实对话]
+[云端 · 发送一条真实对话，其他量化请将 model 改为上一步返回的 id]
 curl --noproxy '*' -sS http://127.0.0.1:8080/v1/chat/completions \
   -H "Authorization: Bearer $(cat /hy-tmp/muse-api.key)" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"muse-glimmer","messages":[{"role":"user","content":"请用中文简短介绍自己。"}],"stream":false}' \
+  -d '{"model":"Muse-Glimmer-1.5-30B-Uncensored-Q4_K_M.gguf","messages":[{"role":"user","content":"请用中文简短介绍自己。"}],"stream":false}' \
   | python3 -m json.tool
 
 确认 choices[0].message.content 有正文。若 finish_reason 为 length，检查客户端
@@ -172,7 +172,7 @@ tail -n 30 -F /hy-tmp/muse-1m.log
 tail -F /hy-tmp/muse-1m.log | grep --line-buffered -Ei 'POST|processing|eval time|total time|tokens per second|error|warning'
 
 [云端 · 查看进程和 GPU]
-pgrep -af '^([^ ]*/)?llama-server .*--alias muse-glimmer( |$)'
+pgrep -aif '^([^ ]*/)?llama-server .*--alias muse-glimmer(-[^ ]+[.]gguf)?( |$)'
 nvidia-smi
 watch -n 1 nvidia-smi
 
@@ -194,7 +194,8 @@ POST /v1/chat/completions 的 HTTP 200、生成耗时和客户端收到的完整
   for p in $(pgrep -x llama-server); do
     [ "$(readlink "/proc/$p/exe")" = "$BIN" ] || continue
     args=$(tr '\0' ' ' < "/proc/$p/cmdline") || continue
-    [[ " $args " == *" --alias muse-glimmer "* && " $args " == *" --port 8080 "* ]] || continue
+    [[ " $args " == *" --port 8080 "* ]] || continue
+    [[ " ${args,,} " =~ [[:space:]]--alias[[:space:]]muse-glimmer(-[^[:space:]]+[.]gguf)?[[:space:]] ]] || continue
     matches+=("$p")
   done
   if [ "${#matches[@]}" -ne 1 ]; then
@@ -252,12 +253,12 @@ Provider ID       muse
 Base URL          http://127.0.0.1:8080/v1
 API 协议          OpenAI Chat Completions
 API Key           粘贴第 02 节查看的密钥，不带 Bearer 前缀
-模型 ID           muse-glimmer
+模型 ID           使用接口返回的完整文件名，例如 Muse-Glimmer-1.5-30B-Uncensored-Q4_K_M.gguf
 上下文窗口        1048576
 输入类型          文本、图片
 最大输出 Token    可选时留空
 
-获取可用模型 → 勾选 muse-glimmer → 更新列表 → 保存 → 新建会话选择该模型。
+获取可用模型 → 勾选当前量化对应的完整文件名 → 更新列表 → 保存 → 新建会话选择该模型。
 若本机 8080 被占用，把 -L 后的第一个 8080 改为 18080，同时修改本机检查地址
 和 Base URL。云端仍使用 8080。0.0.0.0 只用于监听，不填入客户端。
 若返回 401，确认服务和客户端使用相同的密钥。不要通过明文公网 HTTP 发送密钥。

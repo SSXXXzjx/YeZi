@@ -28,10 +28,10 @@ yezi
 
 ## 默认仓库
 
-| 入口 | 仓库 | 主模型 | 图文模式另选 | API 模型 ID |
-| --- | --- | --- | --- | --- |
-| `/hf qwen4` | [Qwen4 35B A3B](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | 任选一种量化，手动勾选两片 | `mmproj-Qwen4-35B-A3B-BF16.gguf` | `qwen4-35b-a3b` |
-| `/hf muse` | [Muse Glimmer 1.5 30B](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF) | Q4_K_M 或 Q8_0，任选其一 | `mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf` | `muse-glimmer` |
+| 入口 | 仓库 | 主模型 | 图文模式另选 |
+| --- | --- | --- | --- |
+| `/hf qwen4` | [Qwen4 35B A3B](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | 任选一种量化，手动勾选两片 | `mmproj-Qwen4-35B-A3B-BF16.gguf` |
+| `/hf muse` | [Muse Glimmer 1.5 30B](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF) | Q4_K_M 或 Q8_0，任选其一 | `mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf` |
 
 其他仓库用 `/hf 作者/仓库名`。默认通过 `https://hf-mirror.com` 匿名读取公开仓库，启动叶子前执行 `export HF_ENDPOINT=https://huggingface.co` 可切换官方源。粘贴文件直链只会将光标定位到对应文件。下载分片时请确认同一量化的所有分片均已选中。
 
@@ -61,6 +61,13 @@ Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00002-of-00002.gguf
 Muse 使用 1,048,576 上下文、单会话、Q8_0 KV 和原有采样配置。用 `/muse` 查看[安装、启停、密钥和 DeepSeek Harness 命令](yezi/Muse-恒源云常用命令.txt)。Muse 图文模式自动自检 WebP，动图仅读首帧。可在项目目录执行 `python check_muse_images.py` 检查 JPEG、PNG 和 WebP，或用 `YEZI_WEBP=0 yezi` 重新启动服务以关闭兼容处理。其他未匹配的 GGUF 使用自动上下文和默认采样。
 
 ## 从本地连接
+
+新版叶子使用当前运行的主模型文件名作为 `/v1/models` 返回的模型 ID。保留大小写、量化、分片编号和扩展名，省略目录。英文逗号在 llama.cpp 中用来分隔别名，叶子会把文件名里的英文逗号换成下划线。分片模型以第一片命名。
+
+- `Muse-Glimmer-1.5-30B-Uncensored-Q8_0.gguf`
+- `Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf`
+
+升级后重新进入叶子，用 `/server` 停止旧服务，再启动所选模型。等服务就绪后，在 DeepSeek Harness 的提供商设置中点「获取可用模型」，勾选完整文件名，更新列表并保存。新建会话选择新 ID。单模型服务只返回当前加载的模型。
 
 服务监听 `0.0.0.0:8080`，建议关闭公网端口映射，使用 SSH 转发。将云控制台的 SSH 登录命令粘贴到**叶子提示符**。以下仅为格式示例。
 

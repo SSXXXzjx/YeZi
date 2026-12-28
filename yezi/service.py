@@ -87,15 +87,15 @@ def is_qwen4(model):
 
 
 def model_alias(model):
-    if is_qwen4(model):
-        return "qwen4-35b-a3b"
-    if "muse-glimmer" in Path(model).name.lower():
-        return "muse-glimmer"
-    return re.sub(r"[^A-Za-z0-9_.-]", "-", Path(model).stem).strip("-") or "yezi-model"
+    return Path(model).name.strip().replace(",", "_")
+
+
+def is_muse(model):
+    return "muse-glimmer" in Path(model).name.lower()
 
 
 def context_size(model):
-    return CONTEXT if is_qwen4(model) or "muse-glimmer" in Path(model).name.lower() else 0
+    return CONTEXT if is_qwen4(model) or is_muse(model) else 0
 
 
 def qwen_sampling(model):
@@ -194,7 +194,7 @@ def start(model, vision):
                 raise RuntimeError(f"{PORT} 端口已被占用或不可用，未启动新进程。旧服务请先用 /muse 6 核对。") from error
         llama.deploy()
         webp_enabled = False
-        if vision and alias == "muse-glimmer" and os.environ.get("YEZI_WEBP") != "0":
+        if vision and is_muse(model) and os.environ.get("YEZI_WEBP") != "0":
             webp_enabled = webp.prepare(ROOT / ".yezi-webp")
             if webp_enabled:
                 print("WebP 解码自检通过 · Pillow", flush=True)

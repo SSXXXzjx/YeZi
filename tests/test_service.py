@@ -30,6 +30,18 @@ class ServiceTests(unittest.TestCase):
         self.console = Console(file=self.out, width=105, color_system=None)
         self.shell = Shell(self.console)
 
+    def test_api_id_keeps_filename_and_quantization(self):
+        for filename in ("Muse-Glimmer-1.5-30B-Uncensored-Q8_0.gguf",
+                         "Muse-Glimmer-1.5-30B-Uncensored-Q4_K_M.gguf",
+                         "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf",
+                         "自定义模型 7B-Q5_K_M.gguf"):
+            with self.subTest(filename=filename):
+                path = self.root / filename
+                self.assertEqual(service.model_alias(path), filename)
+                cmd = service.command(path, None, service.model_alias(path))
+                self.assertEqual(cmd[cmd.index("--alias") + 1], filename)
+        self.assertEqual(service.model_alias("one,two-Q8_0.gguf"), "one_two-Q8_0.gguf")
+
     def test_key_and_flags(self):
         key = service.key_file().read_text()
         self.assertEqual(len(key.strip()), 64)
@@ -55,7 +67,7 @@ class ServiceTests(unittest.TestCase):
         (self.root / (hub.QWEN_PREFIX + "-Repair-LoRA.gguf")).write_bytes(b"GGUF")
         self.assertCountEqual(service.models(self.root), [first, self.model, self.vision])
         command = service.command(first, self.vision, service.model_alias(first))
-        for flag, value in {"-c":"1048576", "-np":"1", "--alias":"qwen4-35b-a3b", "--temp":"1.0",
+        for flag, value in {"-c":"1048576", "-np":"1", "--alias":first.name, "--temp":"1.0",
                             "--top-k":"20", "--top-p":"0.95", "--min-p":"0", "--reasoning":"on",
                             "--fit":"on", "--lazy-mode":"on", "--load-mode":"mmap",
                             "-ctk":"q8_0", "-ctv":"q8_0", "--mmproj":str(self.vision)}.items():
@@ -89,6 +101,7 @@ class ServiceTests(unittest.TestCase):
         children = []
         def launch(cmd, **kwargs):
             if cmd[0] == str(service.llama.SERVER):
+                self.assertEqual(cmd[cmd.index("--alias") + 1], self.model.name)
                 self.assertNotIn("LLAMA_ARG_LOG_FILE", kwargs["env"])
                 self.assertEqual(cmd[cmd.index("--video-ffmpeg-dir") + 1], str(self.root / ".yezi-webp"))
                 stub = "import sys; print('private-content'); print(open(sys.argv[1]).read()); print('model loaded')"
@@ -105,7 +118,7 @@ class ServiceTests(unittest.TestCase):
                 self.assertEqual(child.wait(timeout=10), 0)
         deploy.assert_called_once()
         self.assertEqual(service.state(), info)
-        self.assertEqual(info["alias"], "muse-glimmer")
+        self.assertEqual(info["alias"], self.model.name)
         self.assertTrue(info["webp_enabled"])
         self.assertEqual(service.PIDFILE.read_text().strip(), str(info["pid"]))
         self.assertNotIn(service.read_key(), service.STATE.read_text())
