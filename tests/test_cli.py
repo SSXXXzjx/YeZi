@@ -56,5 +56,10 @@ class DeploymentTests(unittest.TestCase):
             self.shell.dispatch("/hf")
             listing.assert_not_called()
             self.shell.dispatch("/hf")
-            self.assertEqual([item[0] for item in menu.call_args.args[1]], [hub.MUSE_REPO, hub.QWEN_REPO, "custom"])
+            self.assertEqual(menu.call_args.args[1], [
+                (hub.MUSE_REPO, hub.MUSE_REPO),
+                (hub.QWEN_REPO, hub.QWEN_REPO),
+                ("custom", "输入其他仓库地址"),
+            ])
+            self.assertTrue(menu.call_args.kwargs["wrap_lines"])
             listing.assert_called_once_with(hub.Repository(hub.QWEN_REPO))

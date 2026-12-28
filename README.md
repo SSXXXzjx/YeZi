@@ -30,8 +30,8 @@ yezi
 
 | 入口 | 仓库 | 主模型 | 图文模式另选 |
 | --- | --- | --- | --- |
-| `/hf qwen4` | [Qwen4 35B A3B](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | 任选一种量化，手动勾选两片 | `mmproj-Qwen4-35B-A3B-BF16.gguf` |
-| `/hf muse` | [Muse Glimmer 1.5 30B](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF) | Q4_K_M 或 Q8_0，任选其一 | `mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf` |
+| `/hf muse` | [AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF) | Q4_K_M 或 Q8_0，任选其一 | `mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf` |
+| `/hf qwen4` | [AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | 任选一种量化，手动勾选两片 | `mmproj-Qwen4-35B-A3B-BF16.gguf` |
 
 其他仓库用 `/hf 作者/仓库名`。默认通过 `https://hf-mirror.com` 匿名读取公开仓库，启动叶子前执行 `export HF_ENDPOINT=https://huggingface.co` 可切换官方源。粘贴文件直链只会将光标定位到对应文件。下载分片时请确认同一量化的所有分片均已选中。
 

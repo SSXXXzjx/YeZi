@@ -76,7 +76,7 @@ def path_value(value):
     return Path(value).expanduser()
 
 
-def select_option(title, options, *, current=None, start_first=False):
+def select_option(title, options, *, current=None, start_first=False, wrap_lines=False):
     choices = (*options, (None, "返回"))
     selected = 0 if start_first else len(choices) - 1
     bindings = KeyBindings()
@@ -115,7 +115,8 @@ def select_option(title, options, *, current=None, start_first=False):
         return lines
 
     control = FormattedTextControl(rows, focusable=True, show_cursor=False)
-    window = Window(control, height=min(len(choices), 10) + 2 + (current is not None), wrap_lines=False)
+    height = None if wrap_lines else min(len(choices), 10) + 2 + (current is not None)
+    window = Window(control, height=height, wrap_lines=wrap_lines)
     return Application(layout=Layout(window), key_bindings=bindings, style=PROMPT_STYLE).run()
 
 
@@ -281,11 +282,9 @@ class Shell:
 
     def browse_hub(self, link):
         if not link:
-            link = select_option("选择模型仓库", [
-                (hub.MUSE_REPO, "Muse Glimmer 1.5 30B"),
-                (hub.QWEN_REPO, "Qwen4 35B A3B"),
-                ("custom", "输入其他仓库地址"),
-            ], start_first=True)
+            options = [(name, name) for name in hub.DEFAULT_REPOS.values()]
+            options.append(("custom", "输入其他仓库地址"))
+            link = select_option("选择模型仓库", options, start_first=True, wrap_lines=True)
             if link == "custom":
                 link = self.ask("Hugging Face 链接或作者/仓库名")
             if not link:
