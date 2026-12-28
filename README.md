@@ -1,34 +1,95 @@
 # 叶子 · YeZi
 
-Linux 终端里的本地图片标注工具。支持两张图试跑、断点续跑和数据集 ZIP 导出。
+在 Linux NVIDIA 实例上下载 GGUF、按显卡架构编译 llama.cpp、启动模型并查看每次请求的 token 用量。启动命令是 `yezi`。已有模型可直接使用，下载和启动分别确认。
 
-![叶子启动界面](docs/terminal.png)
+![叶子终端首页](docs/terminal.png)
 
-## 快速开始
+## 安装
 
-使用 Python 3.11 或更新版本。打标签会使用当前环境的 PyTorch 和 torchvision。
+适用于挂载了 `/hy-tmp` 的恒源云 Linux 实例。请使用 Python 3.11 或更高版本，先用 `nvidia-smi` 和 `nvcc --version` 确认驱动及 CUDA 工具链可用。叶子复用当前 Python 环境，无需安装 PyTorch。
 
 ```bash
+cd /hy-tmp
 git clone https://github.com/SSXXXzjx/YeZi.git
 cd YeZi
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 yezi
 ```
 
-从改名前的版本升级时，先更新源码，再用同一个 `pip` 执行一次 `pip uninstall -y lizi`，然后按上面的方式安装。
+也可以上传 ZIP，解压后进入含 `pyproject.toml` 的目录执行最后两行。升级旧版时使用新目录，避免混入旧文件。安装采用可编辑模式，请保留项目目录。通过 Git 安装的用户可在项目目录执行 `git pull --ff-only`，再运行安装命令。
 
-进入叶子后，输入 `/run /图片目录` 开始。所选模型缺失时，叶子会询问是否下载。
+## 从下载到聊天
 
-用 `/model` 在默认 8B 与官方 Qwen3-VL-4B 之间选择。选中后，可设置本地目录，也可选「自动下载」立即下载并启用。已有模型也可用 `/model /模型目录` 或环境变量 `YEZI_MODEL_PATH` 指定。
+1. 输入 `/hf`，用 ↑↓ 选择仓库。也可以直接输入 `/hf qwen4`、`/hf muse` 或粘贴 Hugging Face 模型链接。已有 GGUF 时直接到第 3 步。
+2. 空格勾选文件，Enter 确认，Esc 返回。默认保存到 `/hy-tmp/仓库名`，可改上级路径和子文件夹。核对文件及总大小后开始下载。中断后重新选择相同文件和目录即可复用缓存。
+3. 输入 `/server`，选择「选择 GGUF 并启动」。确认搜索路径，选择主模型和同目录的视觉投影。只聊天可选「仅文本」。核对模型 ID 和上下文后确认启动。
+4. 等待面板就绪，检查**实际上下文**。Ctrl+C 返回菜单，服务继续在后台运行。用 `/status` 重新打开面板，或在 `/server` 选「停止当前服务」并确认后换模型。
+5. 在 `/server` 查看 API Key 和接入地址，按下面的 SSH 说明连接本地客户端。
 
-| 命令 | 用途 |
+## 默认仓库
+
+| 入口 | 仓库 | 主模型 | 图文模式另选 | API 模型 ID |
+| --- | --- | --- | --- | --- |
+| `/hf qwen4` | [Qwen4 35B A3B](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | AD-Q4_K_M 共两片，默认勾选 | `mmproj-Qwen4-35B-A3B-BF16.gguf` | `qwen4-35b-a3b` |
+| `/hf muse` | [Muse Glimmer 1.5 30B](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF) | Q4_K_M 或 Q8_0，任选其一 | `mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf` | `muse-glimmer` |
+
+其他仓库用 `/hf 作者/仓库名`。默认通过 `https://hf-mirror.com` 匿名读取公开仓库，启动叶子前执行 `export HF_ENDPOINT=https://huggingface.co` 可切换官方源。文件直链只预选对应文件。下载分片时请确认同一量化的所有分片均已选中。
+
+### Qwen4 · 48 GB 显存和 62 GB 内存
+
+建议先用仓库根目录下这两个文件。总计约 38.58 GB，图文模式另需约 0.90 GB 的 BF16 投影。文件大小仅代表磁盘占用。第二片包含 PLE 数据，两个文件放在同一目录，启动时只打开第一片。请保留原文件名。无需额外下载 LoRA，叶子不会自动挂载适配器。
+
+```text
+Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf
+Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00002-of-00002.gguf
+```
+
+[Qwen 原模型说明](https://huggingface.co/Qwen/Qwen4-35B-A3B)给出的原生上下文是 **1,048,576 tokens**。叶子为 AD-Q4_K_M 启用思考，使用原模型推荐的思考采样参数。以下是服务端关键选项，已自动传入。
+
+```text
+-c 1048576 -np 1 --jinja --reasoning on
+--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0 --repeat-penalty 1
+--fit on -fa on -ctk q8_0 -ctv q8_0 -b 512 -ub 128 --load-mode mmap --lazy-mode on
+```
+
+第三行是叶子为单卡长上下文选择的运行参数。按需读取大表，显存不足时允许部分层使用 CPU。实际内存还受 KV 缓存、索引、视觉投影和运行缓冲区影响。服务能分配窗口不保证能在给定硬件上处理满窗口。输入、思考和回复共享窗口，客户端可覆盖采样参数或设置更小的输出限制。
+
+[AtomicChat 模型卡](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)单独列出 AD-IQ4_XS 1.8 长上下文预设。对于 AD-IQ4_XS 文件，叶子采用该组采样值和高推理强度，默认输出预算为 1,024 tokens。此限制不用于 AD-Q4_K_M。其他 Qwen4 本仓库根目录量化沿用原模型思考采样。
+
+### Muse 与其他模型
+
+Muse 使用 1,048,576 上下文、单会话、Q8_0 KV 和原有采样配置。用 `/muse` 查看[安装、启停、密钥和 DeepSeek Harness 命令](yezi/Muse-恒源云常用命令.txt)。Muse 图文模式自动自检 WebP，动图仅读首帧。可在项目目录执行 `python check_muse_images.py` 检查 JPEG、PNG 和 WebP，或用 `YEZI_WEBP=0 yezi` 重新启动服务以关闭兼容处理。其他未匹配的 GGUF 使用自动上下文和默认采样。
+
+## 从本地连接
+
+服务监听 `0.0.0.0:8080`，建议关闭公网端口映射，使用 SSH 转发。将云控制台的 SSH 登录命令粘贴到**叶子提示符**。以下仅为格式示例。
+
+```text
+ssh -p 2222 root@gpu.example.com
+```
+
+复制生成的整行命令到本地 PowerShell 执行并保持窗口开启。以后在叶子输入 `ssh`，或在云端 Bash 执行 `yezi ssh` 可复用登录地址。切换实例后重新粘贴。叶子只保存用户名、主机和端口到 `~/.config/yezi/ssh-login.txt`。
+
+- 本地检查用 `curl.exe --noproxy "*" http://127.0.0.1:8080/health`，就绪时返回 `{"status":"ok"}`。
+- DeepSeek Harness 等兼容客户端填写 `http://127.0.0.1:8080/v1`，模型 ID 与面板一致。API Key 从 `/server` 获取，两个模型共用实例上的 `/hy-tmp/muse-api.key`。请勿公开密钥。
+- 要核实服务实际分配的上下文，在云端 Bash 运行以下命令，检查 `meta.n_ctx`。训练上限显示在 `meta.n_ctx_train`。
+
+```bash
+curl --noproxy '*' -fsS http://127.0.0.1:8080/v1/models \
+  -H "Authorization: Bearer $(head -n 1 /hy-tmp/muse-api.key)" | python -m json.tool
+```
+
+## 运行维护
+
+| 命令 | 功能 |
 | --- | --- |
-| `/run` | 开始打标签 |
-| `/model` · `/prompt` · `/output` | 设置模型、提示词和输出目录 |
-| `/preview` · `/format` | 设置试跑和标签格式 |
-| `/zip` | 设置 ZIP，默认开启 |
-| `/tools` · `/resume` | 批量重命名、缩放或继续任务 |
-| `/clear` | 清屏并回到首页 |
-| `/help` | 查看全部命令 |
+| `/llama` | 单独检查 CUDA 架构并编译 llama.cpp，完成后不启动 |
+| `/server` | 选择模型、启动、查看密钥、生成隧道命令或停服 |
+| `/status` | 查看加载状态、上下文、显存、GPU、CPU、内存和每次请求的 token 用量 |
+| `/help` · `/clear` · `/exit` | 命令列表、清屏和退出叶子 |
 
-用 ↑↓ 选择菜单项，按 Enter 确认，按 Esc 返回。输入 `/` 或 `\` 补全命令。标签默认写到图片目录下的 `tags/`，全部成功后生成 `dataset.zip`。
+首次启动会检查计算能力和已有构建，必要时重新编译。缺少系统工具时可能需要 root 权限和可用的 apt 软件源。若 GitHub 下载超时，可将 [llama.cpp 源码包](https://github.com/ggml-org/llama.cpp/archive/af0cdb0a1e502a5610e4d44cb2047d27208f8c60.zip) 上传到 `/hy-tmp` 并保留原文件名。
+
+每次启动重新计数，统计写入 `/hy-tmp/.yezi-events.log`，服务记录写入 `/hy-tmp/.yezi-server.json`，两者不保存对话正文。只能通过叶子停止本工具启动的服务。退出叶子或停止模型后，云实例仍可能计费。
+
+在项目目录运行 `python -m unittest discover -s tests` 进行本地测试。实际的 CUDA 编译、显存占用和百万上下文推理需要在目标实例上验证。

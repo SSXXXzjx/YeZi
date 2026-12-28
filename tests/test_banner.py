@@ -1,11 +1,11 @@
 import re
 import unittest
 from io import StringIO
-from pathlib import Path
 from unittest.mock import patch
 
 from rich.console import Console
 
+from yezi.brand import SLOGAN
 from yezi.shell import run_shell, show_banner
 
 
@@ -23,18 +23,16 @@ class BannerTests(unittest.TestCase):
 
     def test_banner_fits_and_keeps_three_veins_at_both_sizes(self):
         sizes = []
-        for width in (80, 36):
+        for width in (80, 20):
             with self.subTest(width=width):
                 output = self.render(width)
                 logo = self.logo_of(output)
-                self.assertGreaterEqual(len(logo), 12)
+                self.assertLessEqual(len(logo), 10)
+                self.assertLessEqual(max(map(len, logo)), 26)
                 self.assertTrue(all(re.fullmatch(r"[ #*]+", row) for row in logo))
                 self.assertLess(max(map(len, logo)), width)
                 self.assertTrue(any(len(row.split()) >= 4 for row in logo))
                 self.assertTrue(any(len(row.split()) >= 2 for row in logo[-5:]))
-                self.assertIn("叶子", output)
-                self.assertIn("/run", output)
-                self.assertNotIn("/model", output)
                 sizes.append(max(map(len, logo)))
         self.assertGreater(sizes[0], sizes[1])
 
@@ -47,23 +45,21 @@ class BannerTests(unittest.TestCase):
             with self.subTest(system=system):
                 self.assertIn(color, self.render(80, system, tty=True))
         self.assertNotIn("\x1b", self.render(80))
-        self.assertIn("叶子", self.render(20))
+        self.assertIn(SLOGAN, self.render(20))
 
-    def test_intro_panel_is_aligned_with_the_logo_at_different_widths(self):
-        for width in (160, 80, 36):
+    def test_panel_only_contains_one_centered_slogan(self):
+        for width in (160, 80, 36, 26, 25, 20, 18, 16):
             with self.subTest(width=width):
                 output = self.render(width)
-                logo = self.logo_of(output)
-                lines = output.splitlines()
-                top = lines[len(logo) + 1]
+                logo, _, panel = output.rpartition("\n\n")
+                top, line, bottom = panel.splitlines()
                 self.assertTrue(top.startswith("╭"))
                 self.assertTrue(top.endswith("╮"))
-                self.assertEqual(len(top), max(map(len, logo)))
-                for text in ("叶子", "本地图片标注", "Python", "/run", "/help"):
-                    line = next(line for line in lines if text in line)
-                    content = line.strip().strip("│")
-                    self.assertLessEqual(abs(len(content) - len(content.lstrip())
-                                             - (len(content) - len(content.rstrip()))), 1)
+                self.assertEqual(len(top), len(bottom))
+                self.assertEqual(len(top), max(map(len, logo.splitlines()), default=width))
+                content = line.strip("│")
+                self.assertEqual(content.strip(), SLOGAN)
+                self.assertLessEqual(abs(len(content.lstrip()) - len(content.rstrip())), 1)
 
     def test_interactive_startup_clears_first_on_supported_terminals(self):
         for tty, term, clears in ((True, "xterm", True), (True, "dumb", False), (False, "xterm", False)):
@@ -74,7 +70,7 @@ class BannerTests(unittest.TestCase):
                     _environ={"TERM": term}, color_system=None,
                 )
                 with patch("yezi.shell.prompt", return_value="/exit"):
-                    run_shell(console, Path("/hy-tmp/models"), lambda _: None)
+                    run_shell(console)
                 output = stream.getvalue()
                 if clears:
                     self.assertTrue(output.startswith("\x1b[2J"), repr(output[:60]))
@@ -88,9 +84,9 @@ class BannerTests(unittest.TestCase):
             file=stream, width=80, force_terminal=True, legacy_windows=False,
             _environ={"TERM": "xterm"}, color_system=None,
         )
-        with patch("yezi.shell.prompt", side_effect=["/zip off", "/clear", "/settings", "/exit"]):
-            run_shell(console, Path("/hy-tmp/models"), lambda _: None)
+        with patch("yezi.shell.prompt", side_effect=["/clear", "/help", "/exit"]):
+            run_shell(console)
         output = stream.getvalue()
         self.assertEqual(output.count("\x1b[2J"), 2)
-        self.assertEqual(output.count("本地图片标注"), 2)
-        self.assertIn("关闭", output.split("\x1b[2J")[-1])
+        self.assertEqual(output.count(SLOGAN), 2)
+        self.assertIn("/server", output.split("\x1b[2J")[-1])

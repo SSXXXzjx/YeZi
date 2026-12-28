@@ -1,11 +1,9 @@
-from argparse import Namespace
+import re
 from pathlib import Path
-from platform import python_version
 
 from prompt_toolkit import prompt
 from prompt_toolkit.application import Application
 from prompt_toolkit.completion import Completer, Completion, PathCompleter
-from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import FormattedTextControl, Layout, Window
@@ -14,34 +12,21 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from .brand import LEAF_GREEN, LEAF_GREEN_256, LEAF_LOGOS
-from .images import FORMATS
-from .model import DEFAULT_MODEL_PATH, MODEL_CATALOG, MODEL_ID, catalog_path, download_model
+from . import dashboard, hub, llama, service, tunnel
+from .brand import LEAF_GREEN, LEAF_GREEN_256, LEAF_LOGOS, SLOGAN
 
 
 COMMANDS = {
-    "model": "选择模型或指定本地目录",
-    "prompt": "自定义提示词",
-    "output": "标签输出目录",
-    "preview": "两张图试跑",
-    "zip": "打包数据集",
-    "tools": "批量重命名和缩放",
-    "resume": "继续已有任务",
+    "hf": "选择 Muse、Qwen4 或其他仓库，支持 /hf muse 和 /hf qwen4",
+    "llama": "部署 llama.cpp CUDA 环境（不启动）",
+    "server": "选择 GGUF、启动服务、管理 API Key 和停服",
+    "status": "实时资源、服务状态与请求 token 用量",
+    "ssh": "生成本地 PowerShell 隧道命令，支持直接粘贴 SSH 登录命令",
+    "muse": "查看 Muse 启停、密钥、日志和 DeepSeek Harness 配置",
     "help": "全部命令",
     "clear": "清屏并显示首页",
-    "run": "开始打标签",
-    "tag": "指定图片目录并打标签",
-    "prompt-file": "从文件读取提示词",
-    "format": "标签格式",
-    "settings": "查看当前设置",
     "exit": "退出叶子",
 }
-TOOLS = {"rename": "批量重命名", "resize": "等比例缩放"}
-SWITCHES = {"on": True, "off": False}
-SWITCH_OPTIONS = [("on", "开启"), ("off", "关闭")]
-VALUES = {"format": FORMATS, "preview": SWITCHES, "zip": SWITCHES}
-PATH_ARGUMENTS = {"run", "tag", "model", "output", "resume", "prompt-file"}
-HAS_ARGUMENTS = PATH_ARGUMENTS | VALUES.keys() | {"tools", "prompt"}
 PROMPT_STYLE = Style.from_dict({
     "brand": "fg:#94d88b bold",
     "arrow": "fg:#7bc9a0 bold",
@@ -51,42 +36,12 @@ PROMPT_STYLE = Style.from_dict({
 
 
 class ShellCompleter(Completer):
-    def __init__(self):
-        self.directories = PathCompleter(only_directories=True, expanduser=True)
-        self.files = PathCompleter(expanduser=True)
-
     def get_completions(self, document, complete_event):
         text = document.text_before_cursor.lstrip()
-        if text and text[0] in "/\\":
-            name, separator, argument = text[1:].partition(" ")
-            if not separator:
-                choices = [(command, label) for command, label in COMMANDS.items() if command.startswith(name)]
-                if choices:
-                    for command, label in choices:
-                        suffix = " " if command in HAS_ARGUMENTS else ""
-                        yield Completion(text[0] + command + suffix, -len(text), display_meta=label)
-                    return
-            elif name in VALUES:
-                for value in VALUES[name]:
-                    if value.startswith(argument.lstrip()):
-                        yield Completion(value, -len(argument))
-                return
-            elif name == "tools":
-                tool, separator, path = argument.lstrip().partition(" ")
-                if not separator:
-                    for action, label in TOOLS.items():
-                        if action.startswith(tool):
-                            yield Completion(action + " ", -len(tool), display_meta=label)
-                elif tool in TOOLS:
-                    yield from self.directories.get_completions(Document(path.lstrip()), complete_event)
-                return
-            elif name in PATH_ARGUMENTS:
-                completer = self.files if name == "prompt-file" else self.directories
-                yield from completer.get_completions(Document(argument.lstrip()), complete_event)
-                return
-            elif name in COMMANDS:
-                return
-        yield from self.directories.get_completions(Document(text), complete_event)
+        if text.startswith(("/", "\\")) and " " not in text:
+            for command, label in COMMANDS.items():
+                if command.startswith(text[1:]):
+                    yield Completion(text[0] + command, -len(text), display_meta=label)
 
 
 def show_commands(console, names):
@@ -100,21 +55,14 @@ def show_commands(console, names):
 
 def show_banner(console):
     color = {"truecolor": LEAF_GREEN, "256": LEAF_GREEN_256}.get(console.color_system, "green")
-    panel_width = min(48, console.width)
+    panel_width = console.width
     for width, logo in LEAF_LOGOS:
-        if width < console.width:
+        if width <= console.width:
             panel_width = width
             console.print(Text(logo, style=color, no_wrap=True))
             console.print()
             break
-    intro = Text.assemble(
-        ("叶子", "bold green"),
-        ("  本地图片标注", "dim"),
-        (f"\nPython {python_version()}", "dim"),
-        ("\n\n输入图片目录或 /run 开始打标签", ""),
-        ("\n输入 /help 查看命令", "dim"),
-        justify="center",
-    )
+    intro = Text(SLOGAN, justify="center")
     console.print(Panel(intro, width=panel_width, border_style=color))
 
 
@@ -127,9 +75,9 @@ def path_value(value):
     return Path(value).expanduser()
 
 
-def select_option(title, options, *, current=None):
+def select_option(title, options, *, current=None, start_first=False):
     choices = (*options, (None, "返回"))
-    selected = len(choices) - 1
+    selected = 0 if start_first else len(choices) - 1
     bindings = KeyBindings()
 
     @bindings.add("up")
@@ -158,35 +106,29 @@ def select_option(title, options, *, current=None):
         lines = [("class:brand", f"{title}\n")]
         if current is not None:
             lines.append(("", f"当前 · {current}\n"))
-        for index, (_, label) in enumerate(choices):
+        start = max(0, min(selected - 5, len(choices) - 10))
+        for index, (_, label) in enumerate(choices[start:start + 10], start):
             active = index == selected
             lines.append(("class:brand" if active else "", f"{'❯' if active else ' '} {label}\n"))
         lines.append(("", "↑↓ 选择 · Enter 确认"))
         return lines
 
     control = FormattedTextControl(rows, focusable=True, show_cursor=False)
-    window = Window(control, height=len(choices) + 2 + (current is not None), wrap_lines=False)
+    window = Window(control, height=min(len(choices), 10) + 2 + (current is not None), wrap_lines=False)
     return Application(layout=Layout(window), key_bindings=bindings, style=PROMPT_STYLE).run()
 
 
 class Shell:
-    def __init__(self, console, model_path, run_job, model_root):
+    def __init__(self, console):
         self.console = console
-        self.default_model = model_path
-        self.model_root = model_root
-        self.model_paths = {}
-        self.run_job = run_job
-        self.options = {
-            "model_path": None, "model_id": None, "output": None, "prompt": None, "prompt_file": None,
-            "format": "txt", "preview": True, "zip": True,
-        }
+        self.download_dir = None
         self.completer = ShellCompleter()
 
     def ask(self, label, *, default="", completer=None):
         return prompt(label + "  ", default=default, completer=completer, complete_while_typing=True).strip()
 
     def choose_path(self, label, *, default="", files=False):
-        completer = self.completer.files if files else self.completer.directories
+        completer = PathCompleter(only_directories=not files, expanduser=True)
         return self.ask(label, default=default, completer=completer)
 
     def show_home(self):
@@ -212,8 +154,9 @@ class Shell:
                 self.console.print(Text(str(error), style="red"))
 
     def dispatch(self, text):
-        if text == "run" or text.startswith("run "):
-            text = "/" + text
+        if re.match(r"^[/\\]?ssh(?:\s|$)", text):
+            tunnel.show(self.console, text.lstrip("/\\")[3:].strip())
+            return False
         name, _, argument = text[1:].partition(" ") if text[0] in "/\\" else ("", "", "")
         argument = argument.lstrip()
         if name == "exit":
@@ -222,179 +165,163 @@ class Shell:
             show_commands(self.console, COMMANDS)
         elif name == "clear":
             self.show_home()
-        elif name == "settings":
-            self.show_settings()
-        elif name == "tools":
-            self.tools(argument)
-        elif name == "resume":
-            folder = argument or self.choose_path("任务输出目录")
-            if folder:
-                self.run_job(Namespace(action="resume", output=path_value(folder), no_preview=False, zip=None))
-        elif name in VALUES:
-            self.set_value(name, argument)
-        elif name == "model" and not argument:
-            self.select_model()
-        elif name in {"model", "output", "prompt", "prompt-file"}:
-            self.set_input(name, argument)
+        elif name == "muse":
+            self.muse_commands(argument)
+        elif name == "llama":
+            self.deploy_llama()
+        elif name == "server":
+            self.manage_server()
+        elif name == "status":
+            dashboard.watch(self.console, service.state())
+        elif name == "hf" or text.startswith(("https://", "http://")):
+            self.browse_hub(argument if name else text)
         else:
-            folder = argument if name in {"run", "tag"} else text
-            folder = folder or self.choose_path("图片目录")
-            if folder:
-                self.run_job(Namespace(action="tag", source=path_value(folder), **self.options))
+            self.console.print(Text("未知命令。输入 /help 查看命令，或用 /hf 浏览模型仓库。", style="yellow"))
         return False
 
-    def set_value(self, name, argument):
-        current = self.options[name]
-        if name == "format":
-            if not argument:
-                argument = select_option(
-                    COMMANDS[name], [(value, value.upper()) for value in FORMATS], current=current.upper(),
-                )
-            if argument is None:
-                return
-            if argument.lower() not in FORMATS:
-                raise ValueError("请输入 /format txt、/format json 或 /format csv")
-            self.options[name] = argument.lower()
-            self.console.print(f"标签格式 · {self.options[name].upper()}")
-            return
-        if not argument:
-            argument = select_option(
-                COMMANDS[name], SWITCH_OPTIONS, current="开启" if current else "关闭",
-            )
-        if argument is None:
-            return
-        value = argument.lower()
-        if value not in SWITCHES:
-            raise ValueError(f"请输入 /{name} on 或 /{name} off")
-        self.options[name] = SWITCHES[value]
-        self.console.print(f"{COMMANDS[name]} · {'开启' if self.options[name] else '关闭'}")
-
-    def select_model(self):
-        choices = [(model_id, f"{model_id} · {size}") for model_id, size in MODEL_CATALOG.items()]
-        choices.append(("local", "指定其他本地模型目录"))
-        model_id = select_option(
-            "模型列表", choices, current=self.options["model_path"] or self.default_model,
-        )
-        if model_id is None:
-            return
-        if model_id == "local":
-            folder = self.choose_path("本地模型目录", default=str(self.options["model_path"] or self.default_model))
-            if folder:
-                self.set_input("model", folder)
-            return
-
-        folder = self.model_paths.get(model_id, catalog_path(self.model_root, model_id))
-        action = select_option(
-            model_id, [("use", "使用此模型"), ("path", "设置本地目录"), ("download", "自动下载")],
-            current=folder,
-        )
-        if action is None:
-            return
-        if action == "path":
-            value = self.choose_path("本地模型目录", default=str(folder))
-            if not value:
-                return
-            folder = path_value(value)
-        elif action == "download":
-            folder = catalog_path(self.model_root, model_id)
-            self.console.print(Text(f"正在下载 {model_id}（约 {MODEL_CATALOG[model_id]}）到 {folder}"))
-            download_model(folder, model_id, progress_file=self.console.file)
-
-        self.model_paths[model_id] = folder
-        self.options.update(model_id=model_id, model_path=folder)
-        self.console.print(Text(f"当前模型 · {model_id} · {folder}"))
-
-    def set_input(self, name, argument):
-        if name in {"model", "output"}:
-            key = "model_path" if name == "model" else name
-            fallback = self.default_model if name == "model" else "图片目录下的 tags/"
-            if not argument:
-                selected = select_option(
-                    COMMANDS[name], [("edit", "输入目录"), ("default", "恢复默认")],
-                    current=self.options[key] or fallback,
-                )
-                if selected is None:
-                    return
-                if selected == "edit":
-                    suggested = self.options[key] or (self.default_model if name == "model" else "")
-                    argument = self.choose_path(COMMANDS[name], default=str(suggested))
-                    if not argument:
-                        return
-                else:
-                    argument = selected
-            self.options[key] = None if argument == "default" else path_value(argument)
-            if name == "model":
-                self.options["model_id"] = None
-            self.console.print(Text(f"{COMMANDS[name]} · {self.options[key] or fallback}"))
-            return
-        if not argument:
-            options = [("file", "选择提示词文件")]
-            if name == "prompt":
-                options = [("edit", "输入提示词"), *options, ("default", "恢复默认")]
-            selected = select_option(COMMANDS[name], options, current=self.prompt_summary())
-            if selected is None:
-                return
-            if selected == "file":
-                name = "prompt-file"
-                argument = self.choose_path("提示词文件", files=True)
-            elif selected == "edit":
-                argument = self.ask("自定义提示词", default=self.options["prompt"] or "")
-            else:
-                argument = selected
-        if not argument:
-            return
-        if name == "prompt-file":
-            path = path_value(argument)
-            if not path.is_file():
-                raise ValueError(f"找不到提示词文件：{path}")
-            self.options.update(prompt=None, prompt_file=path)
-            self.console.print(Text(f"提示词文件 · {path}"))
+    def muse_commands(self, argument):
+        guide = Path(__file__).with_name("Muse-恒源云常用命令.txt").read_text(encoding="utf-8")
+        blocks = re.split(r"(?m)(?=^\d{2}  .+\n─)", guide)[1:]
+        sections = {block[:2]: block.strip() for block in blocks}
+        if argument:
+            number = argument.strip().zfill(2)
+            if number not in sections:
+                raise ValueError("输入 /muse 选择章节，或输入 /muse 1 到 /muse 8")
         else:
-            self.options.update(prompt=None if argument == "default" else argument, prompt_file=None)
-            self.console.print("已恢复默认提示词" if argument == "default" else "已设置自定义提示词")
-
-    def prompt_summary(self):
-        return self.options["prompt_file"] or ("自定义" if self.options["prompt"] else "默认")
-
-
-    def show_settings(self):
-        options = self.options
-        prompt_mode = self.prompt_summary()
-        table = Table.grid(padding=(0, 2))
-        table.add_column(style="#94d88b")
-        table.add_column()
-        table.add_row("模型目录", Text(str(options["model_path"] or self.default_model)))
-        model_id = options["model_id"] or ("本地模型" if options["model_path"] else MODEL_ID)
-        table.add_row("模型", Text(model_id))
-        table.add_row("提示词", Text(str(prompt_mode)))
-        table.add_row("输出目录", Text(str(options["output"] or "图片目录下的 tags/")))
-        table.add_row("标签格式", options["format"].upper())
-        table.add_row("两张图试跑", "开启" if options["preview"] else "关闭")
-        table.add_row("ZIP 数据集", "开启" if options["zip"] else "关闭")
-        self.console.print(Panel(table, title="当前设置", border_style="#51906b", expand=False))
-
-    def tools(self, argument):
-        action, _, folder = argument.partition(" ")
-        if not action:
-            action = select_option("批量工具", TOOLS.items())
-            if action is None:
+            choices = [(key, value.splitlines()[0]) for key, value in sections.items()]
+            number = select_option("Muse 常用命令 · 仅查看", choices, start_first=True)
+            if number is None:
                 return
-        if action not in TOOLS:
-            raise ValueError("可用工具为 /tools rename 和 /tools resize")
-        folder = folder or self.choose_path("图片目录")
-        if not folder:
+        section = sections[number]
+        if number == "07":
+            section = re.sub(r"(?m)^ssh -N .+$", tunnel.command(tunnel.current_login()), section)
+        self.console.print(Text(section), soft_wrap=True)
+        self.console.print(Text("仅展示命令。用 /exit 返回云端 Bash，Windows 命令在本机运行。", style="dim"))
+
+    def manage_server(self):
+        if not service.ROOT.is_dir():
+            raise ValueError("请在挂载 /hy-tmp 的恒源云 GPU 实例运行")
+        info = service.state()
+        alive = service.running(info)
+        choices = [("watch", "实时监控"), ("stop", "停止当前服务")] if alive else [
+            ("start", "选择 GGUF 并启动"), ("watch", "查看最近一次运行"),
+        ]
+        choices += [("ssh", "生成本地 SSH 隧道命令"), ("key", "生成或复用 API Key"),
+                    ("show", "查看 API Key 和接入地址（明文）")]
+        action = select_option("llama.cpp 服务", choices, start_first=True,
+                               current=f"{info['alias']} · PID {info['pid']}" if alive else "未运行")
+        if action == "watch":
+            dashboard.watch(self.console, info)
+        elif action == "ssh":
+            tunnel.show(self.console)
+        elif action == "stop":
+            if select_option("停止服务将中断当前请求", [(True, "确认停止")]):
+                service.stop(info)
+                self.console.print("服务已停止。")
+        elif action == "key":
+            self.console.print(Text(f"密钥已就绪 · {service.key_file()}"))
+        elif action == "show":
+            self.console.print(Text(f"SSH 隧道 Base URL  http://127.0.0.1:8080/v1\n"
+                                    f"模型 ID  {info['alias'] if info else '启动后显示'}\n"
+                                    f"API Key  {service.read_key()}"), soft_wrap=True)
+        elif action == "start":
+            self.start_model()
+
+    def start_model(self):
+        base = self.choose_path("GGUF 搜索目录", default=str(self.download_dir or service.ROOT))
+        if not base:
             return
-        output = self.choose_path("输出目录（留空使用默认）")
-        args = Namespace(action=action, source=path_value(folder), output=path_value(output) if output else None)
-        if action == "rename":
-            args.prefix = self.ask("文件名前缀", default="image")
-        else:
-            try:
-                args.long_edge = int(self.ask("长边像素", default="1024"))
-            except ValueError as error:
-                raise ValueError("请输入整数长边像素") from error
-        self.run_job(args)
+        root = path_value(base).resolve()
+        files = service.models(root)
+        models = [(p, f"{p.stat().st_size / 2**30:.2f} GiB  " +
+                   hub.compact(str(p.relative_to(root)), max(16, self.console.width - 16)))
+                  for p in files if not service.is_vision(p)]
+        if not models:
+            raise ValueError("目录中没有 GGUF 主模型，请用 /hf 下载或修改搜索目录")
+        model = select_option("选择主模型", models, start_first=True)
+        if not model:
+            return
+        projections = [p for p in files if service.is_vision(p) and p.parent == model.parent]
+        choices = [(p, hub.compact(p.name, max(16, self.console.width - 6))) for p in projections]
+        choices += [(False, "仅文本"), ("other", "指定其他视觉文件")]
+        vision = select_option("选择匹配的视觉投影", choices, start_first=True)
+        if vision is None:
+            return
+        if vision == "other":
+            path = self.choose_path("视觉 GGUF 文件", files=True)
+            if not path:
+                return
+            vision = path_value(path).resolve()
+        context = service.context_size(model)
+        settings = f"上下文 {context:,} · Q8_0 KV" if context else "上下文和 KV 缓存使用模型默认配置"
+        if service.is_qwen4(model):
+            settings += "\n" + " ".join(service.qwen_sampling(model))
+        self.console.print(Text(
+            f"模型 ID  {service.model_alias(model)}\n主模型  {model}\n视觉文件  {vision or '仅文本'}\n"
+            f"监听 0.0.0.0:8080 · 单会话 · {settings}\n"
+            "自动核对 GPU 架构，必要时重编译。显存不足时允许部分层使用 CPU。\n"
+            "自动生成或复用 API Key。建议关闭公网端口映射并使用 SSH 隧道。"
+        ))
+        if select_option("启动并查看面板？", [(True, "确认启动")], start_first=True):
+            info = service.start(model, vision or None)
+            self.console.print(Text(f"模型 ID  {info['alias']} · 密钥文件 {service.KEY}\n"
+                                    "按 Ctrl+C 返回，用 /server 查看密钥或停服，用 /status 回到面板。"))
+            dashboard.watch(self.console, info)
+
+    def deploy_llama(self):
+        self.console.print(Text(
+            f"llama.cpp · {llama.SERVER.parents[2]}\n"
+            "核对 GPU 与已有构建，架构不匹配则保留旧构建并重编译。缺少工具时通过 apt 补齐。\n"
+            "保留现有 Python 和 PyTorch，不下载模型，不启动服务。"
+        ))
+        if select_option("部署 llama.cpp", [(True, "检查环境并部署")], start_first=True):
+            server = llama.deploy()
+            self.console.print(Text(f"CUDA 已就绪 · {server}\n服务未启动。可用 /hf 下载模型。", style="green"))
+
+    def browse_hub(self, link):
+        if not link:
+            link = select_option("选择模型仓库", [
+                (hub.MUSE_REPO, "Muse Glimmer 1.5 30B"),
+                (hub.QWEN_REPO, "Qwen4 35B A3B · 预选 AD-Q4_K_M 两片"),
+                ("custom", "输入其他仓库地址"),
+            ], start_first=True)
+            if link == "custom":
+                link = self.ask("Hugging Face 链接或作者/仓库名")
+            if not link:
+                return
+        repo = hub.parse_repo(hub.DEFAULT_REPOS.get(link.lower(), link))
+        self.console.print(Text(f"正在读取 {repo.name} · {hub.endpoint()} …", style="dim"))
+        repo, files = hub.list_files(repo)
+        if repo.name == hub.QWEN_REPO and not repo.focus:
+            self.console.print(Text("48 GB 显存建议 AD-Q4_K_M 两片，图文再选 mmproj-Qwen4-35B-A3B-BF16.gguf。"
+                                    "\n改用其他量化时，请先取消原两项。LoRA 为可选适配器。"))
+        selected = hub.choose_files(repo, files, PROMPT_STYLE)
+        if not selected:
+            return
+        for item in selected:
+            self.console.print(Text(f"  {item.name} · {hub.total_size([item])}"))
+        default = Path("/hy-tmp") if Path("/hy-tmp").is_dir() else Path.cwd()
+        base = self.choose_path("下载到哪个目录", default=str(default))
+        if not base:
+            return
+        name = self.ask("子文件夹名（默认仓库名，清空则直接存入上级目录）",
+                        default=repo.name.rsplit("/", 1)[-1])
+        if "/" in name:
+            raise ValueError("子文件夹名不能包含路径分隔符")
+        folder = path_value(base).resolve()
+        if name:
+            folder = folder / hub.safe_name(name)
+            if folder.is_symlink():
+                raise ValueError("子文件夹是符号链接，请直接指定实际目录")
+        self.console.print(Text(f"保存到 {folder}\n{len(selected)} 个文件 · {hub.total_size(selected)}"))
+        existing = sum((folder / item.name).exists() for item in selected)
+        if existing:
+            self.console.print(Text(f"发现 {existing} 个同名文件，hf 会复用缓存或更新文件。", style="yellow"))
+        if select_option("确认下载", [(True, "开始下载")], start_first=True):
+            hub.download_files(repo, selected, folder, self.console)
+            self.download_dir = folder
+            self.console.print("输入 /server 可选择 GGUF 并启动服务。")
 
 
-def run_shell(console, model_path, run_job, *, model_root=DEFAULT_MODEL_PATH):
-    return Shell(console, model_path, run_job, model_root).run()
+def run_shell(console):
+    return Shell(console).run()

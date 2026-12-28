@@ -1,2 +1,8 @@
--r requirements-runtime.txt
+filelock>=3.16,<4
+huggingface_hub>=1,<3
+Pillow>=10.4,<13
+prompt-toolkit>=3.0.50,<4
+rich>=13.9,<16
+
+# Install YeZi and register its console command.
 -e .

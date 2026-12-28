@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "yezi"
 version = "0.1.0"
-description = "叶子 · Local image tagging and batch processing for Linux"
+description = "叶子 · GGUF downloads and llama.cpp deployment for Linux"
 readme = "README.md"
 requires-python = ">=3.11"
 dynamic = ["dependencies"]
@@ -13,8 +13,8 @@ dynamic = ["dependencies"]
 [project.scripts]
 yezi = "yezi.cli:main"
 
-[tool.setuptools.dynamic]
-dependencies = { file = ["requirements-runtime.txt"] }
-
 [tool.setuptools.packages.find]
 include = ["yezi", "yezi.*"]
+
+[tool.setuptools.package-data]
+yezi = ["*.txt"]

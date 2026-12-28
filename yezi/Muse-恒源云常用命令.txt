@@ -1,0 +1,281 @@
+Muse Glimmer 1.5 30B  |  恒源云常用命令
+按 GPU 架构编译  ·  主模型 Q4_K_M  ·  视觉 BF16  ·  1,048,576 tokens
+
+叶子管理    01 安装 → /server 选择模型并启动 → /status 监控 → /muse 7 连接
+手工启动    02 生成密钥 → 03 启动 → 04 验证 → 07 连接
+停止服务    叶子使用 /server 停服，手工启动使用 06。结束计费请到控制台确认。
+
+按需复制命令，不要整篇执行。除标明 Windows 的部分外，均在恒源云 Bash 终端执行。
+下文 SSH 命令为示例。先在叶子中粘贴控制台的 SSH 登录命令，再输入 /muse 7。
+
+
+01  YeZi 部署与模型下载
+────────────────────────────────────────────
+[云端 Bash · 上传 YeZi-llama-hf.zip 到 /hy-tmp 后首次安装]
+cd /hy-tmp
+python -m zipfile -e YeZi-llama-hf.zip .
+cd YeZi-llama-hf
+python -m pip install -r requirements.txt
+yezi
+
+[已有 GGUF 时直接在叶子内使用]
+/server
+
+选择主模型和视觉投影，确认启动后自动检查编译架构、生成或复用密钥并显示面板。
+从 4090 换到 3090 时会检查旧构建是否包含 SM 86。需要重编译时请等待完成。
+按 Ctrl+C 只退出面板。再次进入 /server 可查看密钥、接入地址或停止服务。
+输入 /status 可重新监控，输入 ssh 生成本地隧道命令，输入 /muse 7 查看 DeepSeek Harness 设置。
+已用 /server 启动时跳过 02、03，无需另开一个进程。
+
+[图文模式 · 云端另一终端检查 JPEG、PNG 和 WebP]
+python /hy-tmp/YeZi-llama-hf/check_muse_images.py
+
+新版叶子 /server 启动 Muse 图文模型时会自动自检并启用 WebP 兼容模式。
+面板应显示「图文 · WebP 兼容」，三个样图均应返回 HTTP 200。手动启动不自动启用。
+
+[仅部署或下载时，在叶子内按需执行]
+/llama
+/hf muse
+
+输入 /hf 选择 Muse 或 Qwen4。其他仓库可用 /hf 作者/仓库名。
+
+用空格勾选以下两项并按 Enter，下载到默认的 /hy-tmp/仓库名 目录。
+Muse-Glimmer-1.5-30B-Uncensored-Q4_K_M.gguf
+mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf
+
+输入 /muse 查看命令，输入 /exit 退出叶子后在云端 Bash 运行命令。
+若已部署好程序和模型，可从第 02 节开始。已有密钥时可从第 03 节开始。
+若找不到 openssl、pgrep 或 curl，可在 Ubuntu 的 root 终端补装缺少的工具。
+apt-get update && apt-get install -y openssl procps curl
+
+[云端 · 核对显卡、程序和文件]
+nvidia-smi
+/hy-tmp/llama.cpp-af0cdb0a1e502a5610e4d44cb2047d27208f8c60/build/bin/llama-server --list-devices
+ls -lh /hy-tmp/Muse-Glimmer-1.5-30B-Uncensored-GGUF/*.gguf
+
+
+02  API Key
+────────────────────────────────────────────
+使用叶子时，/server 可生成和查看密钥。请在停止服务后再更换密钥。
+已有密钥会保留。查看时请避免录屏或分享终端内容。
+
+[云端 · 首次生成，已有密钥不覆盖]
+(
+  set -e
+  umask 077
+  if [ ! -s /hy-tmp/muse-api.key ]; then
+    openssl rand -hex 32 > /hy-tmp/muse-api.key
+  fi
+  chmod 600 /hy-tmp/muse-api.key
+)
+
+[云端 · 仅在需要粘贴到客户端时查看]
+cat /hy-tmp/muse-api.key
+
+[云端 · 可选，主动更换密钥才执行。先按 06 停服，换完再启动并更新客户端]
+(
+  set -e
+  umask 077
+  tmp=$(mktemp /hy-tmp/muse-api.key.XXXXXX)
+  openssl rand -hex 32 > "$tmp"
+  mv -f "$tmp" /hy-tmp/muse-api.key
+)
+
+
+03  后台启动（整段复制，包含首尾括号）
+────────────────────────────────────────────
+要使用实时面板，请在叶子内用 /server 启动，跳过此节。
+若下载时改过目录，请将 DIR 改为实际存放两个 GGUF 的目录。
+如需切回已有的 Q8_0 主模型，只把 MODEL 行中的 Q4_K_M 改成 Q8_0。
+默认采用 Q8_0 KV 缓存，保留图像输入及百万上下文，由 llama.cpp 分配 GPU 层。
+监听 0.0.0.0:8080。若只使用 SSH，建议关闭恒源云控制台的公网端口映射。
+如需使用默认精度的缓存，将下方 KV=q8 改成 KV=default。
+
+[云端 · 启动]
+(
+  set -eu
+  umask 077
+  KV=q8
+  BIN=/hy-tmp/llama.cpp-af0cdb0a1e502a5610e4d44cb2047d27208f8c60/build/bin/llama-server
+  DIR=/hy-tmp/Muse-Glimmer-1.5-30B-Uncensored-GGUF
+  MODEL="$DIR/Muse-Glimmer-1.5-30B-Uncensored-Q4_K_M.gguf"
+  VISION="$DIR/mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf"
+  KEY=/hy-tmp/muse-api.key
+  LOG=/hy-tmp/muse-1m.log
+  PIDFILE=/hy-tmp/muse-8080.pid
+  [ -x "$BIN" ] || { echo "请先执行部署"; exit 1; }
+  for file in "$MODEL" "$VISION" "$KEY"; do
+    [ -s "$file" ] || { echo "文件缺失或为空 $file"; exit 1; }
+  done
+  grep -q '^[^#[:space:]]' "$KEY" || { echo "密钥文件无效"; exit 1; }
+  if pgrep -af '^([^ ]*/)?llama-server .*--alias muse-glimmer( |$)'; then
+    echo "已有同名服务，先检查状态，避免重复启动"
+    exit 1
+  fi
+  extra=()
+  case "$KV" in
+    default) ;;
+    q8) extra=(-ctk q8_0 -ctv q8_0 -b 512 -ub 128) ;;
+    *) echo "KV 只能是 default 或 q8"; exit 1 ;;
+  esac
+  nohup "$BIN" -m "$MODEL" --mmproj "$VISION" \
+    --alias muse-glimmer --host 0.0.0.0 --port 8080 \
+    --api-key-file "$KEY" --jinja --fit on -c 1048576 -np 1 -fa on \
+    --temp 1.0 --top-p 0.95 --top-k 64 --image-max-tokens 4096 \
+    "${extra[@]}" </dev/null >>"$LOG" 2>&1 &
+  pid=$!
+  printf '%s\n' "$pid" > "$PIDFILE"
+  echo "已提交启动，PID=$pid。请按 04 验证。"
+)
+
+
+04  检查服务与对话
+────────────────────────────────────────────
+使用 /server 启动时，通过 /status 查看就绪状态和实际上下文，跳过下方 tail。
+[云端 · 查看加载日志和健康状态]
+tail -n 40 /hy-tmp/muse-1m.log
+curl --noproxy '*' -sS http://127.0.0.1:8080/health
+echo
+
+等返回 {"status":"ok"} 再继续。若仍在加载，稍后再查。
+
+[云端 · 验证模型和上下文]
+curl --noproxy '*' -sS http://127.0.0.1:8080/v1/models \
+  -H "Authorization: Bearer $(cat /hy-tmp/muse-api.key)" | python3 -m json.tool
+
+应看到 id 为 muse-glimmer，meta.n_ctx 为 1048576。n_ctx_train 是训练窗口。
+窗口已分配不等于实际完成了一百万 token 的长文本推理。
+
+[云端 · 发送一条真实对话]
+curl --noproxy '*' -sS http://127.0.0.1:8080/v1/chat/completions \
+  -H "Authorization: Bearer $(cat /hy-tmp/muse-api.key)" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"muse-glimmer","messages":[{"role":"user","content":"请用中文简短介绍自己。"}],"stream":false}' \
+  | python3 -m json.tool
+
+确认 choices[0].message.content 有正文。若 finish_reason 为 length，检查客户端
+单次输出上限。推理过程也会占用额度。
+
+
+05  日志、进程和显存
+────────────────────────────────────────────
+[叶子内 · 查看资源、最近 8 次请求和本次启动的 token 总数]
+/status
+
+输入含缓存，合计为输入加输出。统计文件 /hy-tmp/.yezi-events.log 仅保留事件与数值。
+以下 muse-1m.log 仅用于第 03 节手工启动的服务。
+
+[云端 · 持续查看新请求]
+tail -n 30 -F /hy-tmp/muse-1m.log
+
+[云端 · 只看请求、速度和异常]
+tail -F /hy-tmp/muse-1m.log | grep --line-buffered -Ei 'POST|processing|eval time|total time|tokens per second|error|warning'
+
+[云端 · 查看进程和 GPU]
+pgrep -af '^([^ ]*/)?llama-server .*--alias muse-glimmer( |$)'
+nvidia-smi
+watch -n 1 nvidia-smi
+
+按 Ctrl+C 退出 tail 或 watch，不会停止后台模型。实际对话成功时，检查
+POST /v1/chat/completions 的 HTTP 200、生成耗时和客户端收到的完整回答。
+
+
+06  停止与重启
+────────────────────────────────────────────
+叶子启动的服务，请使用 /server → 停止当前服务 → 确认停止。下方是手工停服步骤。
+以下命令优先核对启动时保存的 PID、程序路径、模型别名和端口。
+没有 PID 文件的旧服务，仅在找到唯一匹配进程时停止。执行前确认没有正在进行的请求。
+
+[云端 · 停止本实例的 Muse 服务，整段复制]
+(
+  BIN=/hy-tmp/llama.cpp-af0cdb0a1e502a5610e4d44cb2047d27208f8c60/build/bin/llama-server
+  PIDFILE=/hy-tmp/muse-8080.pid
+  matches=()
+  for p in $(pgrep -x llama-server); do
+    [ "$(readlink "/proc/$p/exe")" = "$BIN" ] || continue
+    args=$(tr '\0' ' ' < "/proc/$p/cmdline") || continue
+    [[ " $args " == *" --alias muse-glimmer "* && " $args " == *" --port 8080 "* ]] || continue
+    matches+=("$p")
+  done
+  if [ "${#matches[@]}" -ne 1 ]; then
+    echo "匹配到 ${#matches[@]} 个服务，未执行停止。请按 05 查看进程。"
+    exit 1
+  fi
+  pid=${matches[0]}
+  if [ -s "$PIDFILE" ] && [ "$(cat "$PIDFILE")" != "$pid" ]; then
+    echo "PID 记录与当前进程不一致，未停止。请按 05 核对。"
+    exit 1
+  fi
+  kill -TERM "$pid" || exit 1
+  for i in {1..30}; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "进程 $pid 已停止"
+      if [ -f "$PIDFILE" ] && [ "$(cat "$PIDFILE")" = "$pid" ]; then rm -f "$PIDFILE"; fi
+      exit 0
+    fi
+    sleep 1
+  done
+  echo "进程仍在退出，请先检查日志，暂勿重复启动"
+)
+
+重启顺序为 06 停止 → nvidia-smi 确认显存释放 → 03 启动 → 04 验证。
+若记录过期，先按 05 确认服务与 PID，核实后可将旧记录移走，再按 06 操作。
+
+[云端 · 仅在已确认 PID 记录过期时执行]
+mv -i /hy-tmp/muse-8080.pid /hy-tmp/muse-8080.pid.old
+
+
+07  Windows SSH 隧道和 DeepSeek Harness
+────────────────────────────────────────────
+[叶子内 · 输入 ssh 即可生成命令]
+ssh
+
+换实例后，直接在叶子里粘贴控制台给出的 SSH 登录命令，地址和端口会自动保存。
+请核对下方命令中的主机及 SSH 端口。无需输入密码或 API Key 给叶子。
+
+[Windows PowerShell · 建立隧道，保持窗口开启]
+ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -L 127.0.0.1:8080:127.0.0.1:8080 -p 2222 root@gpu.example.com
+
+[Windows PowerShell · 新开窗口验证并打开客户端，已打开时跳过最后一行]
+curl.exe --noproxy "*" http://127.0.0.1:8080/health
+dsh.cmd web
+
+若本机尚未安装 dsh，可在已安装 Node.js 的 PowerShell 中使用以下替代命令。
+npx.cmd @deepseek-ai/dsh web
+
+浏览器默认打开 http://127.0.0.1:3080/ ，实际地址以启动终端显示为准。
+模型 API 地址填下面的 Base URL。隧道和网页分别在两个终端窗口运行。
+
+DeepSeek Harness → 设置 → 模型 → 添加模型提供商 → 自定义模型 API
+Provider ID       muse
+显示名称          Muse Glimmer
+Base URL          http://127.0.0.1:8080/v1
+API 协议          OpenAI Chat Completions
+API Key           粘贴第 02 节查看的密钥，不带 Bearer 前缀
+模型 ID           muse-glimmer
+上下文窗口        1048576
+输入类型          文本、图片
+最大输出 Token    可选时留空
+
+获取可用模型 → 勾选 muse-glimmer → 更新列表 → 保存 → 新建会话选择该模型。
+若本机 8080 被占用，把 -L 后的第一个 8080 改为 18080，同时修改本机检查地址
+和 Base URL。云端仍使用 8080。0.0.0.0 只用于监听，不填入客户端。
+若返回 401，确认服务和客户端使用相同的密钥。不要通过明文公网 HTTP 发送密钥。
+
+
+[公网映射 · 仅供核对]
+公网 HTTP 端口（例如 13560）无需填入 SSH 命令。明文 HTTP 会暴露密钥和对话。
+推荐使用上面的 SSH 隧道，在 DeepSeek Harness 填 http://127.0.0.1:8080/v1 。
+使用隧道时无需开放公网 8080 映射。SSH 端口以本次实例控制台为准。
+
+
+08  备用下载命令（仅需单独补文件时使用）
+────────────────────────────────────────────
+[云端 · 已有 hf 命令时可手动补下载，没有 hf 时先按第 01 节安装依赖]
+export HF_ENDPOINT=https://hf-mirror.com
+hf download AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF \
+  "Muse-Glimmer-1.5-30B-Uncensored-Q4_K_M.gguf" \
+  --local-dir /hy-tmp/Muse-Glimmer-1.5-30B-Uncensored-GGUF/
+hf download AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF \
+  "mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf" \
+  --local-dir /hy-tmp/Muse-Glimmer-1.5-30B-Uncensored-GGUF/
